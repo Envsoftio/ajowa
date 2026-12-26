@@ -33,7 +33,7 @@ export const useAuthStore = defineStore('auth', {
     isAuthenticated: (state) => state.me != null,
   },
   actions: {
-    async fetchMe(force = false) {
+    async fetchMe(force = false, options: { startup?: boolean } = {}) {
       const existingRequest = fetchMeRequests.get(this)
 
       if (this.loaded && !force) {
@@ -53,6 +53,7 @@ export const useAuthStore = defineStore('auth', {
           const requestHeaders = useRequestHeaders(['cookie'])
           const response = await $fetch<{ ok: true; data: AuthMe | null }>('/api/auth/me', {
             credentials: 'include',
+            ...(options.startup ? { retry: 0, timeout: 8000 } : {}),
             headers: requestHeaders as HeadersInit,
           })
           if (fetchMeRequests.get(this) !== request) {
@@ -62,10 +63,11 @@ export const useAuthStore = defineStore('auth', {
           rememberPwaDestination(this.me)
           this.loaded = true
           return this.me
-        } catch {
+        } catch (error) {
           if (fetchMeRequests.get(this) !== request) {
             return this.me
           }
+          if (options.startup) throw error
           this.me = null
           this.loaded = true
           return null

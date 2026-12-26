@@ -202,6 +202,12 @@ export default defineNuxtConfig({
       ],
     },
   },
+  // Build the installed-app entry as public HTML. Session lookup only runs in the browser.
+  // Keep the small bootstrap payload inline instead of requesting /launch.html/_payload.json.
+  experimental: { payloadExtraction: false },
+  routeRules: {
+    '/launch.html': { prerender: true },
+  },
   nitro: {
     serverAssets: [
       {

@@ -33,7 +33,7 @@ type MyQrResponse = {
 }
 
 const api = useApi()
-const { data, pending, refresh } = useResidentAsyncData('my-qr', () => api<MyQrResponse>('/api/qr/my-qr'))
+const { data, pending, refreshing, refreshFailed, error, refresh } = useResidentAsyncData('my-qr', () => api<MyQrResponse>('/api/qr/my-qr', { showErrorToast: false }))
 
 const state = computed(() => data.value?.data)
 const access = computed(() => state.value?.access ?? null)
@@ -51,14 +51,15 @@ const formatDateTime = (value: string | null | undefined) =>
     <section class="surface-card qr-access-panel">
       <header class="list-page__header">
         <div>
-          <p class="eyebrow">Gate access</p>
-          <h1>My QR</h1>
-          <p>One active QR is issued when linked access flats are paid, waived, or CAM-paid for the current access duration.</p>
+          <h1>Gate access</h1>
+          <p v-if="!pending && !error && (!access?.isGranted || !qr)">One active QR is issued when linked access flats are paid, waived, or CAM-paid for the current access duration.</p>
         </div>
-        <Button label="Refresh" icon="pi pi-refresh" severity="secondary" outlined @click="() => refresh()" />
+        <Button class="resident-refresh" :disabled="pending" :loading="refreshing" aria-label="Refresh gate access" label="Refresh" icon="pi pi-refresh" severity="secondary" outlined @click="() => refresh()" />
       </header>
 
-      <AppSkeletonState v-if="pending" />
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+      <AppSkeletonState v-if="pending" variant="pass" label="Loading gate pass" />
+      <ResidentLoadError v-else-if="error" title="Couldn’t load your pass" @retry="refresh" />
       <AppState
         v-else-if="!access"
         variant="empty"
@@ -68,9 +69,11 @@ const formatDateTime = (value: string | null | undefined) =>
 
       <div v-else class="qr-access-grid">
         <div class="qr-status-card" :class="{ 'qr-status-card--blocked': !access.isGranted }">
-          <Tag :severity="access.isGranted ? 'success' : 'danger'" :value="access.isGranted ? 'Allowed' : 'Blocked'" rounded />
           <h2>{{ access.isGranted ? 'Access allowed' : 'Access blocked' }}</h2>
-          <p v-if="access.isGranted">Show this QR at the gate. Guards only see your name and permitted flat labels.</p>
+          <p v-if="access.isGranted">
+            <template v-if="qr">Show this QR at the gate. </template>
+            Guards only see your name and permitted flat labels.
+          </p>
           <p v-else>
             Clear the blocking maintenance status to restore QR access.
           </p>
@@ -90,13 +93,11 @@ const formatDateTime = (value: string | null | undefined) =>
           </div>
         </div>
 
-        <div class="qr-image-card">
+        <div class="qr-image-card" :class="{ 'qr-image-card--ready': access.isGranted && qr }">
           <template v-if="access.isGranted && qr">
             <img :src="qr.imageDataUrl" alt="Gate access QR code" class="qr-image">
             <p>Valid until {{ formatDateTime(qr.validUntil) }}</p>
-            <a :href="qr.imageDataUrl" download="ajowa-gate-qr.png">
-              <Button label="Download" icon="pi pi-download" />
-            </a>
+            <Button as="a" :href="qr.imageDataUrl" download="ajowa-gate-qr.png" label="Download" icon="pi pi-download" />
           </template>
           <AppState
             v-else
@@ -109,3 +110,57 @@ const formatDateTime = (value: string | null | undefined) =>
     </section>
   </div>
 </template>
+
+<style scoped>
+.qr-access-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.qr-status-card h2 {
+  color: var(--color-success);
+}
+
+.qr-status-card--blocked h2 {
+  color: var(--color-danger);
+}
+
+.qr-access-grid p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+@media (max-width: 768px) {
+  .qr-access-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .qr-image-card,
+  .qr-status-card {
+    border-radius: var(--radius-lg);
+    padding: 1rem;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  .qr-image-card--ready {
+    order: -1;
+  }
+
+  .qr-image {
+    width: min(100%, 18rem, 42dvh);
+    image-rendering: pixelated;
+  }
+
+  .qr-status-card h2 {
+    font-size: 1.25rem;
+  }
+
+  .qr-kpis {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+}
+</style>

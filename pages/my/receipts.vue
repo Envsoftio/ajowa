@@ -37,6 +37,7 @@ type ReceiptsResponse = {
 type SummaryCardKey = 'paid' | 'receipts' | 'flats'
 
 const api = useApi()
+const mobile = useResidentMobile()
 const authStore = useAuthStore()
 
 const query = reactive({
@@ -69,12 +70,12 @@ const flatOptions = computed(() => [
   })),
 ])
 
-const formatMoney = (value: number | string | null | undefined) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(Number(value ?? 0))
+const moneyFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+})
+const formatMoney = (value: number | string | null | undefined) => moneyFormatter.format(Number(value ?? 0))
 
 const formatDate = (value: string | null | undefined) =>
   value
@@ -89,8 +90,10 @@ const flatLabel = (receipt: ReceiptSummary) =>
 const referenceLabel = (receipt: ReceiptSummary) =>
   receipt.utrReference || receipt.bankReference || '-'
 
-const loadReceipts = () =>
+const loadReceipts = (signal: AbortSignal) =>
   api<ReceiptsResponse>('/api/my/receipts', {
+    signal,
+    showErrorToast: false,
     query: {
       page: query.page,
       pageSize: query.pageSize,
@@ -104,7 +107,7 @@ const loadReceipts = () =>
     },
   })
 
-const { data, pending, refresh } = useResidentAsyncData('my-receipts', loadReceipts, {
+const { data, pending, refreshing, changingFilters, refreshFailed, error, refresh } = useResidentAsyncData('my-receipts', loadReceipts, {
   watch: [query],
 })
 
@@ -115,6 +118,12 @@ const summary = computed(() => ({
   totalPaid: receipts.value.reduce((sum, receipt) => sum + Number(receipt.amount), 0),
   receiptCount: receipts.value.length,
   flatCount: new Set(receipts.value.map((receipt) => receipt.flatId)).size,
+}))
+
+const mobileSummary = computed(() => ({
+  'Paid on page': formatMoney(summary.value.totalPaid),
+  Receipts: summary.value.receiptCount,
+  Flats: summary.value.flatCount,
 }))
 
 const filtersExpanded = ref(false)
@@ -166,7 +175,17 @@ const resetFilters = () => {
 
 <template>
   <div class="landing-page">
-    <div class="surface-grid resident-summary-grid">
+    <dl v-if="mobile && !error" class="receipt-totals" aria-label="Receipts on this page">
+      <div v-for="(value, label) in mobileSummary" :key="label">
+        <dt>{{ label }}</dt>
+        <dd>
+          <Skeleton v-if="pending || changingFilters" height="1.25rem" />
+          <template v-else>{{ value }}</template>
+        </dd>
+      </div>
+    </dl>
+    <AppSkeletonState v-else-if="pending || changingFilters" :lines="1" label="Loading payment totals" />
+    <div v-else-if="!error" class="surface-grid resident-summary-grid">
       <section class="surface-card resident-summary-card">
         <div class="resident-summary-card__topline">
           <p class="eyebrow">Visible paid</p>
@@ -242,7 +261,7 @@ const resetFilters = () => {
       <header class="list-page__header">
         <div>
           <h1>My receipts</h1>
-          <p>Payment history and downloadable maintenance receipts for your active resident relationships.</p>
+          <p>View payments and download receipts.</p>
         </div>
         <div class="list-page__exports">
           <Button
@@ -255,8 +274,8 @@ const resetFilters = () => {
             :aria-expanded="filtersExpanded"
             @click="filtersExpanded = !filtersExpanded"
           />
-          <Button label="Refresh" icon="pi pi-refresh" severity="secondary" outlined :loading="pending" @click="() => refresh()" />
-          <Button label="Clear filters" icon="pi pi-filter-slash" severity="secondary" outlined :disabled="!hasActiveFilters" @click="resetFilters" />
+          <Button aria-label="Refresh" :label="mobile ? undefined : 'Refresh'" icon="pi pi-refresh" severity="secondary" outlined :disabled="pending" :loading="refreshing" @click="() => refresh()" />
+          <Button aria-label="Clear filters" :label="mobile ? undefined : 'Clear filters'" icon="pi pi-filter-slash" severity="secondary" outlined :disabled="!hasActiveFilters" @click="resetFilters" />
         </div>
       </header>
 
@@ -296,7 +315,9 @@ const resetFilters = () => {
         </div>
       </div>
 
-      <AppSkeletonState v-if="pending" />
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+      <AppSkeletonState v-if="pending || changingFilters" variant="receipt" label="Loading receipts" />
+      <ResidentLoadError v-else-if="error" title="Couldn’t load receipts" @retry="refresh" />
       <AppState
         v-else-if="receipts.length === 0"
         variant="empty"
@@ -306,11 +327,13 @@ const resetFilters = () => {
 
       <template v-else>
         <AppDataTable
+          :export-only="mobile"
           :value="receipts"
           export-source="/api/my/receipts"
           :export-query="query"
           export-name="my-receipts"
           paginator
+          :first="(query.page - 1) * query.pageSize"
           :rows="query.pageSize"
           :total-records="totalRecords"
           :lazy="true"
@@ -358,23 +381,23 @@ const resetFilters = () => {
           </Column>
         </AppDataTable>
 
-        <div class="list-page__cards">
-          <article v-for="receipt in receipts" :key="receipt.id" class="list-card">
+        <div v-if="mobile" class="list-page__cards">
+          <article v-for="receipt in receipts" :key="receipt.id" class="list-card resident-receipts-card">
             <div class="list-card__header">
               <div>
-                <h3>{{ receipt.receiptNumber }}</h3>
+                <h3>{{ formatMoney(receipt.amount) }}</h3>
                 <p>{{ flatLabel(receipt) }} · {{ formatDate(receipt.paymentDate) }}</p>
               </div>
               <AppStatusBadge :status="receipt.status" />
             </div>
             <div class="resident-receipts-card__meta">
               <div class="list-card__row">
-                <span>Amount</span>
-                <strong>{{ formatMoney(receipt.amount) }}</strong>
+                <span>Receipt</span>
+                <strong>{{ receipt.receiptNumber }}</strong>
               </div>
               <div class="list-card__row">
                 <span>Mode</span>
-                <strong>{{ receipt.mode }}</strong>
+                <strong>{{ receipt.mode.replaceAll('_', ' ') }}</strong>
               </div>
               <div class="list-card__row">
                 <span>Reference</span>
@@ -383,6 +406,12 @@ const resetFilters = () => {
             </div>
             <AppDocumentLink :href="receipt.downloadUrl" viewer-title="Receipt PDF" label="Download receipt" icon="pi pi-download" size="small" severity="secondary" outlined />
           </article>
+          <ResidentPageControls
+            v-model:page="query.page"
+            :page-size="query.pageSize"
+            :total="totalRecords"
+            :busy="refreshing"
+          />
         </div>
       </template>
     </section>

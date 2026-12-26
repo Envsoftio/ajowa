@@ -7,6 +7,7 @@ const props = withDefaults(defineProps<{
   exportSource?: string | undefined
   exportQuery?: Record<string, unknown> | undefined
   exportName?: string
+  exportOnly?: boolean
   exportable?: boolean
   exportColumns?: TableExportColumn[]
 }>(), {
@@ -125,7 +126,7 @@ const exportExcel = async () => {
       />
     </div>
 
-    <PrimeDataTable v-bind="attrs">
+    <PrimeDataTable v-if="!exportOnly" v-bind="attrs">
       <template v-for="name in slotNames" #[name]="slotProps">
         <slot :name="name" v-bind="slotProps ?? {}" />
       </template>

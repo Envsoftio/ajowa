@@ -87,9 +87,7 @@ const getBrowserPushErrorMessage = (error: unknown) => {
 }
 
 const ensureServiceWorkerRegistration = async () => {
-  const registration = await navigator.serviceWorker.register('/sw.js')
-  await registration.update().catch(() => undefined)
-
+  if (!navigator.serviceWorker.controller) await navigator.serviceWorker.register('/sw.js')
   return navigator.serviceWorker.ready
 }
 

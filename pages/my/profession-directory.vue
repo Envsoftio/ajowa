@@ -18,10 +18,12 @@ type DirectoryResponse = {
 const api = useApi()
 const selectedProfessionId = ref('')
 
-const { data, pending, refresh } = useResidentAsyncData(
+const { data, pending, error, refreshing, refreshFailed, changingFilters, refresh } = useResidentAsyncData(
   'my-profession-directory',
-  () =>
+  (signal) =>
     api<{ ok: true; data: DirectoryResponse }>('/api/my/profession-directory', {
+      signal,
+      showErrorToast: false,
       query: {
         professionId: selectedProfessionId.value || undefined,
       },
@@ -67,15 +69,18 @@ const clearFilter = () => {
         <div class="list-page__filters">
           <Select
             v-model="selectedProfessionId"
+            aria-label="Filter by profession"
+            :loading="pending"
             :options="professionOptions"
             option-label="label"
             option-value="value"
             placeholder="Filter by profession"
             filter
-            show-clear
           />
           <Button
             label="Clear"
+            aria-label="Clear profession filter"
+            icon="pi pi-times"
             severity="secondary"
             outlined
             :disabled="!selectedProfessionId"
@@ -84,13 +89,9 @@ const clearFilter = () => {
         </div>
       </div>
 
-      <AppState
-        v-if="pending"
-        variant="loading"
-        title="Loading directory"
-        message="Fetching public profession listings."
-      />
-
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+      <AppSkeletonState v-if="pending || changingFilters" label="Loading the directory" />
+      <ResidentLoadError v-else-if="error" title="Couldn’t load the directory" @retry="refresh" />
       <AppState
         v-else-if="entries.length === 0"
         title="No listings"
@@ -115,8 +116,8 @@ const clearFilter = () => {
               <i class="pi pi-briefcase" aria-hidden="true" />
             </div>
             <div>
-              <p class="eyebrow">{{ entry.professionName }}</p>
               <h2>{{ entry.residentName }}</h2>
+              <p>{{ entry.professionName }}</p>
               <p>{{ entry.flatLabels.join(', ') || 'Flat owner' }}</p>
             </div>
           </div>
@@ -168,7 +169,9 @@ const clearFilter = () => {
   padding: 1rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: var(--color-bg);
+  background: var(--color-surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .profession-directory-row__main {
@@ -184,12 +187,16 @@ const clearFilter = () => {
 }
 
 .profession-directory-row h2 {
+  margin-bottom: 0.25rem;
+  line-height: 1.3;
   font-size: 1.05rem;
 }
 
 .profession-directory-row__main p:not(.eyebrow),
 .profession-directory-note {
   color: var(--color-muted);
+  font-size: 0.875rem;
+  line-height: 1.45;
 }
 
 .profession-directory-avatar {
@@ -210,10 +217,52 @@ const clearFilter = () => {
   gap: 0.5rem;
 }
 
-@media (max-width: 640px) {
+.profession-directory-actions :deep(.p-button) {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+  .profession-directory-page .list-page__toolbar {
+    margin: 0;
+    padding: 0;
+    border: none;
+  }
+
+  .profession-directory-page .list-page__filters {
+    grid-template-columns: minmax(0, 1fr) 2.75rem;
+    padding: 0;
+    border: none;
+  }
+
+  .list-page__filters :deep(.p-button-label) {
+    display: none;
+  }
+
+  .profession-directory-row__main {
+    align-items: flex-start;
+  }
+
+  @container resident (width < 20rem) {
+    .profession-directory-avatar {
+      display: none;
+    }
+  }
+
+  .profession-directory-list,
+  .profession-directory-row,
+  .profession-directory-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .profession-directory-actions :deep(.p-button) {
-    width: 100%;
-    justify-content: center;
+    justify-content: flex-start;
+    text-align: left;
+    font-size: var(--resident-action);
+    line-height: 1.4;
   }
 }
 </style>

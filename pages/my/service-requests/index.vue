@@ -8,16 +8,20 @@ definePageMeta({
 })
 
 const api = useApi()
-const search = ref('')
 const query = reactive({ page: 1, pageSize: 20, search: '' })
 
-const { data, pending, refresh } = useResidentAsyncData(
+const listRoot = useResidentListReturn(query)
+const search = ref(query.search)
+
+const { data, pending, refreshing, changingFilters, refreshFailed, error, refresh } = useResidentAsyncData(
   'my-service-requests',
-  () =>
+  (signal) =>
     api<{ ok: true; data: { items: ServiceRequestSummary[]; total: number } }>(
       '/api/my/service-requests',
       {
         query,
+        signal,
+        showErrorToast: false,
       },
     ),
   { watch: [query] },
@@ -43,6 +47,7 @@ const onSearch = () => {
         </div>
         <div class="list-page__exports">
           <Button
+            class="resident-service-requests__stats-button"
             label="View statistics"
             icon="pi pi-chart-bar"
             severity="secondary"
@@ -53,8 +58,8 @@ const onSearch = () => {
           <Button
             label="Raise request"
             icon="pi pi-plus"
-            as="a"
-            href="/my/service-requests/new"
+            as="router-link"
+            to="/my/service-requests/new"
           />
         </div>
       </header>
@@ -80,7 +85,8 @@ const onSearch = () => {
           <InputIcon class="pi pi-search" />
           <InputText
             v-model="search"
-            placeholder="Search ticket number, title, or location"
+            aria-label="Search ticket number, title, or location"
+            placeholder="Search requests"
             @keydown.enter="onSearch"
           />
         </IconField>
@@ -93,6 +99,8 @@ const onSearch = () => {
           @click="onSearch"
         />
         <Button
+          :disabled="pending"
+          :loading="refreshing"
           class="resident-service-requests__refresh-button"
           label="Refresh"
           aria-label="Refresh service requests"
@@ -103,32 +111,42 @@ const onSearch = () => {
           @click="() => refresh()"
         />
       </div>
-      <div class="resident-ticket-list">
-        <template v-if="pending">
-          <AppSkeletonState v-for="item in 3" :key="item" />
-        </template>
-        <template v-else>
-          <NuxtLink
-            v-for="ticket in tickets"
-            :key="ticket.id"
-            :to="`/my/service-requests/${ticket.id}`"
-            class="resident-ticket-list__link"
-            :aria-label="`View service request ${ticket.requestNumber}: ${ticket.title}`"
-          >
-            <TicketSummaryCard :ticket="ticket" compact />
-            <span class="resident-ticket-list__view">
-              View details
-              <i class="pi pi-arrow-right" aria-hidden="true" />
-            </span>
-          </NuxtLink>
-        </template>
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+      <div v-if="pending || changingFilters" class="resident-ticket-list">
+        <AppSkeletonState v-for="item in 2" :key="item" variant="ticket" label="Loading requests" />
+      </div>
+      <ResidentLoadError v-else-if="error" title="Couldn’t load requests" @retry="refresh" />
+      <div v-else ref="listRoot" class="resident-ticket-list">
+        <NuxtLink
+          v-for="ticket in tickets"
+          :key="ticket.id"
+          :data-list-id="ticket.id"
+          :to="`/my/service-requests/${ticket.id}`"
+          class="resident-ticket-list__link"
+          :aria-label="`View service request ${ticket.requestNumber}: ${ticket.title}`"
+        >
+          <TicketSummaryCard :ticket="ticket" compact>
+            <template #action>
+              <span class="resident-ticket-list__view">
+                View details
+                <i class="pi pi-arrow-right" aria-hidden="true" />
+              </span>
+            </template>
+          </TicketSummaryCard>
+        </NuxtLink>
         <AppState
-          v-if="!pending && tickets.length === 0"
+          v-if="tickets.length === 0"
           variant="empty"
-          title="No service requests"
-          message="Raise a request when something needs attention."
+          :title="query.search ? 'No matching requests' : 'No service requests'"
+          :message="query.search ? 'Try another ticket number, location or title.' : 'Raise a request when something needs attention.'"
         />
       </div>
+      <ResidentPageControls
+        v-model:page="query.page"
+        :page-size="query.pageSize"
+        :total="data?.data.total ?? 0"
+        :busy="refreshing"
+      />
     </section>
   </div>
 </template>
@@ -144,7 +162,6 @@ const onSearch = () => {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.85rem;
-  margin-bottom: 1rem;
   padding: 0.9rem 1rem;
   color: inherit;
   text-decoration: none;
@@ -153,13 +170,13 @@ const onSearch = () => {
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-surface));
   transition:
     border-color 160ms ease,
-    transform 160ms ease;
+    background-color 160ms ease;
 }
 
 .resident-service-requests__statistics-card:hover,
 .resident-service-requests__statistics-card:focus-visible {
   border-color: var(--color-brand);
-  transform: translateY(-1px);
+  background: var(--color-brand-soft);
 }
 
 .resident-service-requests__statistics-card > span:nth-child(2) {
@@ -204,10 +221,16 @@ const onSearch = () => {
     transform 160ms ease;
 }
 
-.resident-ticket-list__link:hover :deep(.ticket-summary-card) {
-  border-color: color-mix(in srgb, var(--color-brand) 30%, var(--color-border));
-  box-shadow: var(--shadow-lg);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .resident-ticket-list__link:hover :deep(.ticket-summary-card) {
+    border-color: color-mix(in srgb, var(--color-brand) 30%, var(--color-border));
+    box-shadow: var(--shadow-lg);
+    transform: translateY(-1px);
+  }
+}
+
+.resident-ticket-list__link:active :deep(.ticket-summary-card) {
+  background: var(--color-brand-soft);
 }
 
 .resident-ticket-list__view {
@@ -219,22 +242,48 @@ const onSearch = () => {
   gap: 0.35rem;
   color: var(--color-brand-strong);
   font-size: 0.78rem;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 @media (max-width: 768px) {
+  .resident-service-requests__panel .resident-service-requests__stats-button,
+  .resident-service-requests__statistics-card small {
+    display: none;
+  }
+
   .resident-service-requests__statistics-card {
-    align-items: start;
+    padding: 0.7rem 0.85rem;
+    font-size: var(--resident-action);
+    overflow-wrap: anywhere;
+    background: var(--color-surface);
+    border-color: var(--color-border);
+  }
+
+  .resident-service-requests__statistics-icon {
+    width: auto;
+    height: auto;
+    background: transparent;
+  }
+
+  .resident-ticket-list__link :deep(.ticket-summary-card) {
+    padding: 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
   }
 
   .resident-service-requests__panel {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.85rem;
   }
 
-  .resident-service-requests__toolbar {
+  .resident-service-requests__panel .resident-service-requests__toolbar {
     grid-template-columns: minmax(0, 1fr) auto auto;
-    margin-inline: -0.9rem;
-    padding-inline: 0.9rem;
+    margin: 0;
+    gap: 0.5rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
   }
 
   .resident-service-requests__toolbar :deep(.p-button) {
@@ -248,23 +297,57 @@ const onSearch = () => {
   }
 
   .resident-ticket-list {
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.7rem;
+  }
+
+  .resident-ticket-list__link :deep(.ticket-summary-card__reference) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+
+  .resident-ticket-list__link :deep(.ticket-summary-card h3) {
+    margin-top: 0.5rem;
+    font-size: var(--resident-section);
+    line-height: 1.35;
   }
 
   .resident-ticket-list__view {
     position: static;
-    justify-content: flex-end;
-    margin: -2.15rem 0.85rem 0.75rem auto;
-  }
-}
-
-@media (max-width: 380px) {
-  .resident-service-requests__toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
+    font-size: var(--resident-meta);
+    pointer-events: none;
   }
 
-  .resident-service-requests__refresh-button {
-    display: none;
+  @container resident (width < 19rem) {
+    .resident-service-requests__panel .resident-service-requests__toolbar {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .resident-service-requests__toolbar .list-page__search {
+      grid-column: 1 / -1;
+    }
+
+    .resident-service-requests__toolbar :deep(.p-button) {
+      width: 100%;
+    }
+
+    .resident-service-requests__toolbar :deep(.p-button-label) {
+      display: inline;
+      font-size: var(--resident-secondary);
+    }
+  }
+
+  @container resident (width < 21rem) {
+    .resident-service-requests__toolbar :deep(.p-iconfield > .p-inputicon) {
+      display: none;
+    }
+
+    .resident-service-requests__toolbar :deep(.p-iconfield .p-inputtext) {
+      padding-inline: 0.625rem;
+    }
   }
 }
 </style>

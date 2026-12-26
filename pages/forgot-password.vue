@@ -1,6 +1,7 @@
 <script setup lang="ts">
 definePageMeta({
   layout: 'public',
+  publicShell: 'compact',
   middleware: ['guest-only'],
   title: 'Forgot Password',
 })
@@ -40,8 +41,10 @@ const submit = async () => {
 <template>
   <section class="auth-page">
     <div class="auth-card">
-      <AppBrandLogo class="auth-card__logo" />
-      <Tag severity="info" value="Password Recovery" rounded />
+      <NuxtLink class="entry-brand" to="/" aria-label="AJOWA home">
+        <AppBrandLogo />
+        AJOWA
+      </NuxtLink>
       <h1>Forgot password</h1>
       <p>Enter your account email and we’ll send you a secure reset link.</p>
 
@@ -52,10 +55,14 @@ const submit = async () => {
       <form v-else class="auth-form" @submit.prevent="submit">
         <label>
           <span>Email</span>
-          <InputText v-model="email" type="email" autocomplete="email" />
+          <InputText v-model="email" required type="email" autocomplete="email" />
         </label>
         <Button type="submit" label="Send reset link" :loading="loading" />
       </form>
+
+      <div class="auth-links">
+        <NuxtLink to="/login">Back to login</NuxtLink>
+      </div>
     </div>
   </section>
 </template>

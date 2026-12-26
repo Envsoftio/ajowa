@@ -203,6 +203,8 @@ const firstFormError = computed(() => {
   return Object.values(validationState.value.errors).find(Boolean) ?? null
 })
 
+const formElement = ref<HTMLFormElement>()
+
 const submitForm = () => {
   if (props.saving) {
     return
@@ -212,6 +214,16 @@ const submitForm = () => {
   const { parsed, errors } = validationState.value
 
   if (!parsed.success || Object.keys(errors).length > 0) {
+    if (!props.adminMode) {
+      nextTick(() => {
+        const field = formElement.value?.querySelector<HTMLElement>(
+          'input.p-invalid, textarea.p-invalid, .p-invalid [role="combobox"], .p-invalid input, .p-invalid button',
+        )
+        field?.focus({ preventScroll: true })
+        const target = field?.closest('label') ?? field ?? formElement.value
+        target?.scrollIntoView({ block: 'center', behavior: 'instant' })
+      })
+    }
     return
   }
 
@@ -234,7 +246,7 @@ const submitForm = () => {
 </script>
 
 <template>
-  <form class="ticket-form" novalidate @submit.prevent="submitForm">
+  <form ref="formElement" class="ticket-form" novalidate @submit.prevent="submitForm">
     <Message v-if="firstFormError" severity="error" role="alert">
       Please correct the highlighted field: {{ firstFormError }}
     </Message>
@@ -445,7 +457,7 @@ const submitForm = () => {
 
   .ticket-form .admin-form-subsection h3 {
     margin: 0;
-    font-size: 1rem;
+    font-size: var(--resident-section, 1rem);
   }
 
   .ticket-form > .admin-inline-actions,

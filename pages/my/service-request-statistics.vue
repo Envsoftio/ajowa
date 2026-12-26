@@ -56,10 +56,12 @@ const filters = reactive({
 
 const appliedFilters = ref({ ...filters })
 
-const loadStatistics = () =>
+const loadStatistics = (signal: AbortSignal) =>
   api<{ ok: true; data: ResidentServiceRequestStatisticsResponse }>(
     '/api/my/service-request-statistics',
     {
+      signal,
+      showErrorToast: false,
       query: Object.fromEntries(
         Object.entries(appliedFilters.value).filter(([, value]) =>
           Boolean(value),
@@ -68,7 +70,7 @@ const loadStatistics = () =>
     },
   )
 
-const { data, pending, refresh } = await useResidentAsyncData(
+const { data, pending, error, refreshing, refreshFailed, changingFilters, refresh } = useResidentAsyncData(
   'resident-service-request-statistics',
   loadStatistics,
   { watch: [appliedFilters] },
@@ -302,12 +304,14 @@ const hasOpenedCohort = computed(
         icon="pi pi-ticket"
         severity="secondary"
         outlined
-        as="a"
-        href="/my/service-requests"
+        as="router-link"
+        to="/my/service-requests"
       />
     </header>
 
-    <AppSkeletonState v-if="pending && !response" />
+    <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+    <AppSkeletonState v-if="pending || changingFilters" label="Loading statistics" />
+    <ResidentLoadError v-else-if="error" title="Couldn’t load statistics" @retry="refresh" />
 
     <AppState
       v-else-if="!enabled"
@@ -425,7 +429,7 @@ const hasOpenedCohort = computed(
           <Button
             label="Apply filters"
             icon="pi pi-filter"
-            :loading="pending"
+            :disabled="refreshing"
             @click="applyFilters"
           />
           <Button
@@ -440,6 +444,7 @@ const hasOpenedCohort = computed(
             icon="pi pi-refresh"
             severity="secondary"
             text
+            :loading="refreshing"
             @click="() => refresh()"
           />
         </div>
@@ -754,7 +759,7 @@ const hasOpenedCohort = computed(
 }
 .service-statistics__section-heading p:last-child {
   margin-top: 0.25rem;
-  color: var(--text-color-secondary);
+  color: var(--color-muted);
 }
 .service-statistics__range-actions,
 .service-statistics__filter-actions,
@@ -807,7 +812,7 @@ const hasOpenedCohort = computed(
   border-color: color-mix(
     in srgb,
     var(--statistics-card-accent) 35%,
-    var(--surface-border)
+    var(--color-border)
   );
   background: linear-gradient(
     145deg,
@@ -869,7 +874,7 @@ const hasOpenedCohort = computed(
 .service-statistics__kpi p,
 .service-statistics__kpi small {
   margin: 0;
-  color: var(--text-color-secondary);
+  color: var(--color-muted);
 }
 .service-statistics__kpi strong {
   align-self: center;
@@ -892,7 +897,7 @@ const hasOpenedCohort = computed(
   border-color: color-mix(
     in srgb,
     var(--statistics-card-accent) 28%,
-    var(--surface-border)
+    var(--color-border)
   );
 }
 .service-statistics__service-level-card > div {
@@ -937,7 +942,7 @@ const hasOpenedCohort = computed(
   height: 18rem;
   overflow-x: auto;
   padding: 1rem 0.25rem 0;
-  border-bottom: 1px solid var(--surface-border);
+  border-bottom: 1px solid var(--color-border);
 }
 .service-statistics__trend-group {
   display: grid;
@@ -962,8 +967,8 @@ const hasOpenedCohort = computed(
 }
 .service-statistics__trend-group small {
   white-space: nowrap;
-  font-size: 0.68rem;
-  color: var(--text-color-secondary);
+  font-size: 0.75rem;
+  color: var(--color-muted);
 }
 .service-statistics__mobile-hint {
   display: none;
@@ -992,7 +997,7 @@ const hasOpenedCohort = computed(
   margin-top: 0.3rem;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--surface-ground);
+  background: var(--color-bg);
 }
 .service-statistics__bar-track i {
   display: block;
@@ -1023,7 +1028,7 @@ const hasOpenedCohort = computed(
 .service-statistics td {
   padding: 0.75rem;
   text-align: right;
-  border-bottom: 1px solid var(--surface-border);
+  border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
 }
 .service-statistics th:first-child {
@@ -1050,7 +1055,7 @@ const hasOpenedCohort = computed(
 }
 .service-statistics__privacy strong + p {
   margin-top: 0.25rem;
-  color: var(--text-color-secondary);
+  color: var(--color-muted);
 }
 @media (max-width: 900px) {
   .service-statistics__kpis {
@@ -1063,6 +1068,8 @@ const hasOpenedCohort = computed(
 @media (max-width: 640px) {
   .service-statistics {
     gap: 0.75rem;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
   }
   .service-statistics__hero,
   .service-statistics__section-heading {
@@ -1094,17 +1101,17 @@ const hasOpenedCohort = computed(
     width: 1.75rem;
     height: 1.75rem;
     border-radius: 0.5rem;
-    font-size: 0.8rem;
+    font-size: var(--resident-meta);
   }
   .service-statistics__kpi-heading p {
-    font-size: 0.78rem;
+    font-size: var(--resident-meta);
   }
   .service-statistics__kpi strong {
     font-size: clamp(1.35rem, 7vw, 1.7rem);
   }
   .service-statistics__kpi small {
-    font-size: 0.72rem;
-    line-height: 1.25;
+    font-size: var(--resident-meta);
+    line-height: 1.4;
   }
   .service-statistics__service-level-card {
     min-height: 4.5rem;
@@ -1112,7 +1119,7 @@ const hasOpenedCohort = computed(
   }
   .service-statistics__service-level-card > div {
     gap: 0.5rem;
-    font-size: 0.85rem;
+    font-size: var(--resident-secondary);
   }
   .service-statistics__service-level-card > div > span:first-child {
     width: 1.85rem;
@@ -1170,8 +1177,8 @@ const hasOpenedCohort = computed(
     justify-content: center;
     gap: 0.4rem;
     margin: 0.65rem 0 0;
-    color: var(--text-color-secondary);
-    font-size: 0.78rem;
+    color: var(--color-muted);
+    font-size: var(--resident-meta);
   }
   .service-statistics__table-scroll {
     overflow: visible;
@@ -1199,13 +1206,13 @@ const hasOpenedCohort = computed(
   }
   .service-statistics tbody tr {
     overflow: hidden;
-    border: 1px solid var(--surface-border);
+    border: 1px solid var(--color-border);
     border-radius: 0.75rem;
-    background: var(--surface-ground);
+    background: var(--color-bg);
   }
   .service-statistics tbody th {
     padding: 0.7rem 0.75rem;
-    border-bottom: 1px solid var(--surface-border);
+    border-bottom: 1px solid var(--color-border);
     white-space: normal;
   }
   .service-statistics tbody td {
@@ -1214,12 +1221,12 @@ const hasOpenedCohort = computed(
     justify-content: space-between;
     gap: 1rem;
     padding: 0.5rem 0.75rem;
-    border-bottom: 1px solid var(--surface-border);
+    border-bottom: 1px solid var(--color-border);
   }
   .service-statistics tbody td::before {
     content: attr(data-label);
-    color: var(--text-color-secondary);
-    font-size: 0.8rem;
+    color: var(--color-muted);
+    font-size: var(--resident-meta);
     font-weight: 600;
   }
   .service-statistics tbody td:last-child {

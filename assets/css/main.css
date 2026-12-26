@@ -34,8 +34,6 @@
   --radius-sm: 6px;
   --app-sidebar-width: 230px;
   --app-footer-fixed-space: 5.25rem;
-  --resident-mobile-nav-height: 4.65rem;
-  --resident-mobile-footer-height: 2.2rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -182,10 +180,147 @@ a {
   min-height: 100dvh;
 }
 
-.app-shell--public-compact .app-content {
+.app-shell--public-compact .app-shell__layout {
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--color-surface);
+}
+
+.app-shell--public-compact .app-topbar {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  padding: calc(1rem + env(safe-area-inset-top)) 1.25rem 0;
+  background: transparent;
+  border: 0;
+}
+
+.app-shell--public-compact .topbar-brand {
+  display: none;
+}
+
+.app-shell--public-compact .app-topbar .p-button {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 0;
+  box-shadow: 0 2px 12px #0b173815;
+}
+
+.app-shell--public-compact .app-frame .app-content {
   display: grid;
+  padding: 0;
+}
+
+.app-shell--public-compact .auth-page {
+  min-height: 100dvh;
+  grid-template-columns: 51% minmax(0, 1fr);
+  padding: 0;
+}
+
+.app-shell--public-compact .auth-page::before {
+  content: '';
+  align-self: stretch;
+  width: 100%;
+  background: #123a8d url('/images/landing-hero.jpg') 62% center / cover;
+}
+
+.app-shell--public-compact .auth-card {
+  width: min(100%, 31rem);
+  min-width: 0;
+  padding: 5.5rem 2rem;
+  box-shadow: none;
+  border: 0;
+  backdrop-filter: none;
+}
+
+.entry-brand {
+  display: inline-flex;
   align-items: center;
-  padding-block: clamp(0.75rem, 2vw, 1.25rem);
+  gap: 0.65rem;
+  color: var(--color-brand-strong);
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.entry-brand .app-brand-logo {
+  width: 3.4rem;
+  height: 3.4rem;
+}
+
+.app-shell--public-compact .auth-card h1 {
+  margin: 1.75rem 0 0.5rem;
+  font-size: 2rem;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+.app-shell--public-compact .auth-card p {
+  margin: 0;
+  line-height: 1.55;
+  font-size: 0.94rem;
+}
+
+.app-shell--public-compact .auth-form {
+  gap: 1.25rem;
+  margin-block: 1.75rem 1rem;
+}
+
+.app-shell--public-compact .auth-form label > span {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.app-shell--public-compact .auth-form :is(.p-password, .p-inputtext, .p-button) {
+  width: 100%;
+  min-height: 3.125rem;
+  border-radius: 0.8rem;
+  font-size: 1rem;
+}
+
+.app-shell--public-compact .auth-form .p-button {
+  margin-top: 0.5rem;
+}
+
+.app-shell--public-compact .auth-links {
+  justify-content: center;
+}
+
+.app-shell--public-compact .auth-links a {
+  padding: 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-brand-strong);
+  text-decoration: none;
+}
+
+.app-shell--public-compact .auth-links a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 768px) {
+  .app-shell--public-compact .auth-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(8rem, 1fr) auto;
+  }
+
+  .app-shell--public-compact .auth-page::before {
+    background-position: 64% 46%;
+  }
+
+  .app-shell--public-compact .auth-card {
+    width: 100%;
+    padding: 1.5rem max(1.5rem, (100% - 26rem) / 2) calc(1.5rem + env(safe-area-inset-bottom));
+    margin-top: -1.5rem;
+    border-radius: 1.5rem 1.5rem 0 0;
+  }
+
+  .app-shell--public-compact .auth-card h1 {
+    margin-top: 1.25rem;
+    font-size: 1.75rem;
+  }
 }
 
 @media (min-width: 769px) {
@@ -1128,6 +1263,18 @@ a {
   outline: 2px solid rgba(255, 255, 255, 0.38);
   outline-offset: 2px;
   background: rgba(255, 255, 255, 0.16);
+}
+
+.resident-back-link {
+  display: inline-flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-self: start;
+  min-height: 2.75rem;
+  color: var(--color-brand-strong);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
 }
 
 .resident-mobile-nav {
@@ -4591,8 +4738,25 @@ button *,
     left: 0;
   }
 
+  .app-shell--resident,
+  .resident-drawer {
+    --font-body: 'Sora', system-ui, sans-serif;
+    --font-display: var(--font-body);
+    --resident-title: 1.375rem;
+    --resident-section: 1.125rem;
+    --resident-action: 0.9375rem;
+    --resident-secondary: 0.875rem;
+    --resident-meta: 0.8125rem;
+    --resident-caption: 0.75rem;
+    font-family: var(--font-body);
+  }
+
   .app-shell--resident {
-    --resident-mobile-nav-height: 4.15rem;
+    --resident-mobile-nav-height: 4.35rem;
+    --radius-lg: 1rem;
+    --radius-md: 0.8rem;
+    --radius-sm: 0.65rem;
+    --resident-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     height: 100vh;
     height: 100dvh;
     min-height: 100dvh;
@@ -4608,7 +4772,33 @@ button *,
     min-height: 0;
   }
 
+  .resident-toast.p-toast {
+    width: min(25rem, calc(100vw - 2rem - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    right: calc(1rem + env(safe-area-inset-right));
+    top: calc(0.75rem + env(safe-area-inset-top));
+    overflow-wrap: anywhere;
+  }
+
+  .resident-toast .p-toast-message-text {
+    min-width: 0;
+  }
+
+  .resident-toast .p-toast-close-button {
+    width: 2.75rem;
+    height: 2.75rem;
+    flex-shrink: 0;
+  }
+
   .app-shell--resident .app-frame {
+    container: resident / inline-size;
+    overflow: hidden;
+  }
+
+  /* The progress line already shows navigation. Keep its announcement available. */
+  .app-shell--resident .app-loading-overlay {
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
     overflow: hidden;
   }
 
@@ -4616,40 +4806,77 @@ button *,
     position: sticky;
     top: 0;
     z-index: 43;
-    min-height: calc(3.25rem + env(safe-area-inset-top));
-    padding: calc(0.45rem + env(safe-area-inset-top)) 0.75rem 0.45rem;
-    background: var(--admin-topbar-bg);
+    min-height: calc(3.625rem + env(safe-area-inset-top));
+    padding: calc(0.4rem + env(safe-area-inset-top)) 0.875rem 0.4rem;
+    border: 0;
+    background: var(--color-bg);
   }
 
   .app-shell--resident .topbar-menu-button {
     display: none;
   }
 
-  .app-shell--resident .topbar-brand {
-    display: inline-flex;
-  }
-
   .app-shell--resident .topbar-heading {
+    container: heading / inline-size;
     gap: 0.45rem;
   }
 
+  @container heading (width < 7.75rem) {
+    .app-shell--resident .topbar-brand > span:not(.app-brand-logo) {
+      display: none;
+    }
+  }
+
   .app-shell--resident .topbar-heading h2 {
+    display: none;
+  }
+
+  .app-shell--resident .topbar-brand {
+    display: inline-flex;
+    gap: 0.55rem;
+    font-weight: 700;
+    color: var(--color-text);
     font-size: 1rem;
   }
 
   .app-shell--resident .topbar-actions {
-    gap: 0.35rem;
+    gap: 0;
+  }
+
+  .app-shell--resident .topbar-actions .p-button {
+    width: clamp(44px, 2.75rem, 56px);
+    height: clamp(44px, 2.75rem, 56px);
+    background: transparent;
+    color: var(--color-text);
+    border: 0;
+    border-radius: 50%;
+    padding: 0;
+  }
+
+  .app-shell--resident .topbar-actions .p-button:active {
+    background: var(--color-brand-soft);
+  }
+
+  .app-shell--resident .topbar-brand .app-brand-logo {
+    width: min(2.55rem, 48px);
+    height: min(2.55rem, 48px);
   }
 
   .app-shell--resident .app-content {
+    display: flex;
+    flex-direction: column;
     flex: 1 1 auto;
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-y: contain;
     -webkit-overflow-scrolling: touch;
-    padding: 0.55rem 0.65rem
-      0.75rem;
+    padding: 0.75rem max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left));
+    scroll-padding-block: 0.75rem;
+  }
+
+  .app-shell--resident .app-content > * {
+    flex-shrink: 0;
   }
 
   .app-shell--resident .app-breadcrumb {
@@ -4658,15 +4885,12 @@ button *,
 
   .app-shell--resident .app-footer {
     position: static;
-    left: 0;
-    z-index: 44;
-    display: flex;
-    flex: 0 0 auto;
-    min-height: var(--resident-mobile-footer-height);
-    padding: 0.3rem 0.65rem;
-    background: var(--color-surface);
-    font-size: 0.65rem;
-    line-height: 1.2;
+    margin-top: auto;
+    padding: 1.25rem 0 1.5rem;
+    border: 0;
+    background: transparent;
+    font-size: var(--resident-caption);
+    line-height: 1.5;
   }
 
   .app-shell--resident .app-footer__content {
@@ -4674,27 +4898,21 @@ button *,
   }
 
   .app-shell--resident .landing-page {
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.7rem;
   }
 
-  .app-shell--resident .surface-grid {
-    grid-template-columns: repeat(3, minmax(9.25rem, 1fr));
-    gap: 0.65rem;
-    margin-inline: -0.75rem;
-    padding-inline: 0.75rem;
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-    scroll-padding-inline: 0.75rem;
-    scroll-snap-type: x proximity;
-    scrollbar-width: none;
+  .app-shell--resident .surface-grid.resident-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
 
-  .app-shell--resident .surface-grid::-webkit-scrollbar {
-    display: none;
-  }
-
-  .app-shell--resident .surface-grid > .surface-card {
-    scroll-snap-align: start;
+  @container resident (width < 19rem) {
+    .app-shell--resident .surface-grid.resident-summary-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .app-shell--resident .landing-page > .surface-grid:first-child > .surface-card,
@@ -4722,9 +4940,177 @@ button *,
     display: none;
   }
 
-  .app-shell--resident .p-button:active,
-  .app-shell--resident .resident-mobile-nav__item:active {
-    transform: scale(0.97);
+  .app-shell--resident :is(.p-button, button, .resident-mobile-nav__item),
+  .app-shell--public-compact .p-button {
+    transition: transform 140ms var(--resident-ease, ease-out), color 140ms, background-color 140ms;
+  }
+
+  .app-shell--resident :is(button, a):focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  .app-shell--resident .app-content :is(.p-button, .p-inputtext, .p-select) {
+    min-height: 2.75rem;
+    border-radius: var(--radius-md);
+  }
+
+  .app-shell--resident .app-content :is(.p-inputtext, textarea) {
+    font-size: max(1rem, 16px);
+  }
+
+  .app-shell--resident .app-content .p-select-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .app-shell--resident .app-content .admin-form-grid label > span:not(.p-component) {
+    font-size: var(--resident-secondary);
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .app-shell--resident .ticket-location-selector .p-togglebutton {
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  @container resident (width < 20rem) {
+    .app-shell--resident .ticket-location-selector .p-selectbutton {
+      display: grid;
+      gap: 0.375rem;
+    }
+
+    .app-shell--resident .ticket-location-selector .p-togglebutton {
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius-sm);
+    }
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card .ticket-summary-card__main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card .ticket-summary-card__tags {
+    justify-content: start;
+    gap: 0.375rem;
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card .ticket-summary-card__tags .p-tag {
+    font-size: var(--resident-meta);
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card .eyebrow,
+  .app-shell--resident .app-content .ticket-summary-card dt {
+    font-size: var(--resident-meta);
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: normal;
+    line-height: 1.4;
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card > p {
+    max-inline-size: 65ch;
+    font-size: 1rem;
+    line-height: 1.55;
+    color: var(--color-text);
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card--compact > p {
+    font-size: var(--resident-action);
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-wrap: anywhere;
+  }
+
+  .app-shell--resident .app-content .ticket-summary-card dd {
+    font-size: var(--resident-secondary);
+    line-height: 1.4;
+    font-weight: 600;
+  }
+
+  @container resident (width < 19rem) {
+    .app-shell--resident .app-content .ticket-summary-card dl {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .app-shell--resident .app-content .notice-body {
+    max-inline-size: 65ch;
+    font-size: 1rem;
+    text-wrap: pretty;
+  }
+
+  .app-shell--resident .app-content > .landing-page > .hero-panel:has(.resident-back-link),
+  .app-shell--resident .app-content > .landing-page > :is(.list-page, .qr-access-panel).surface-card {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .app-shell--resident.app-theme-dark {
+    --color-danger: #ffa5a5;
+    --color-warning: #ffc57d;
+    --color-success: #86efac;
+  }
+
+  .app-shell--resident .hero-panel:has(.resident-back-link) p {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+
+  .app-shell--resident .app-content :is(.list-page__header, .hero-panel) h1 {
+    font-size: var(--resident-title);
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+
+  .app-shell--resident .app-content .list-page__header:has(> .resident-refresh) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .app-shell--resident .app-content .resident-refresh,
+  .app-shell--resident .app-content .resident-dues-panel__refresh {
+    width: 2.75rem;
+    padding: 0;
+    background: var(--color-surface);
+  }
+
+  .app-shell--resident .resident-refresh .p-button-label {
+    display: none;
+  }
+
+  .app-shell--resident .app-state :is(h3, p) {
+    margin: 0;
+    line-height: 1.5;
+  }
+
+  .app-shell--resident .app-state {
+    padding: 2rem 1rem;
+    box-shadow: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app-shell--resident :is(.p-button, button):not(:disabled):active,
+    .app-shell--public-compact .p-button:active {
+      transform: scale(0.97);
+      transition-duration: 70ms;
+    }
+
+    .app-shell--resident .resident-mobile-nav__item:active i {
+      transform: scale(0.84);
+    }
   }
 
   .app-shell--resident .resident-ticket-list__link,
@@ -4733,35 +5119,68 @@ button *,
   .app-shell--resident .notification-row,
   .app-shell--resident .list-card {
     content-visibility: auto;
-    contain-intrinsic-block-size: 8rem;
+    contain-intrinsic-block-size: auto 11rem;
+  }
+
+  .app-shell--resident .resident-ticket-list__link {
+    contain-intrinsic-block-size: auto 16rem;
+  }
+
+  .app-shell--resident .p-skeleton {
+    overflow: hidden;
+    min-width: 0;
+    contain: paint;
+  }
+
+  .app-shell--resident .p-skeleton::after {
+    animation: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .app-shell--resident .app-skeleton-state,
+    .app-shell--resident .resident-home__balance .p-skeleton {
+      animation: resident-breathe 1s ease-in-out infinite alternate;
+    }
+  }
+
+  @keyframes resident-breathe {
+    to { opacity: 0.64; }
   }
 
   .app-shell--resident .resident-summary-card {
     align-content: start;
     gap: 0.35rem;
-    -webkit-user-select: none;
-    user-select: none;
+    grid-template-rows: 1fr auto;
   }
 
   .app-shell--resident .resident-summary-card__topline {
     min-width: 0;
+    align-self: start;
+    gap: 0.25rem;
+    margin-block: -0.5rem 0;
+    margin-right: -0.5rem;
+  }
+
+  .app-shell--resident .resident-summary-card__topline .eyebrow {
+    letter-spacing: normal;
+    text-transform: none;
+    font-weight: 500;
   }
 
   .app-shell--resident .resident-summary-card__help-button {
     appearance: none;
     display: inline-flex;
     flex: 0 0 auto;
-    width: 1.85rem;
-    min-width: 1.85rem;
-    height: 1.85rem;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
     align-items: center;
     justify-content: center;
-    border: 1px solid color-mix(in srgb, var(--color-brand) 18%, var(--color-border));
+    border: 0;
     border-radius: var(--radius-md);
-    background: color-mix(in srgb, var(--color-brand-soft) 52%, var(--color-surface));
+    background: transparent;
     color: var(--color-brand-strong);
     cursor: pointer;
-    font: inherit;
   }
 
   .app-shell--resident .resident-summary-card__help-button i {
@@ -4779,8 +5198,8 @@ button *,
 
   .app-shell--resident .landing-page > .surface-grid:first-child > .surface-card p,
   .app-shell--resident .resident-summary-card__help-text {
-    font-size: 0.82rem;
-    line-height: 1.45;
+    font-size: var(--resident-meta);
+    line-height: 1.4;
   }
 
   .app-shell--resident .resident-summary-card__help-text {
@@ -4831,18 +5250,16 @@ button *,
 
   .app-shell--resident .resident-dues-panel .list-page__header h1 {
     margin: 0;
-    font-size: 1.08rem;
-    line-height: 1.2;
   }
 
   .app-shell--resident .list-page__header p {
-    font-size: 0.9rem;
+    font-size: var(--resident-action);
     line-height: 1.5;
   }
 
   .app-shell--resident .resident-dues-panel .list-page__header p {
-    font-size: 0.78rem;
-    line-height: 1.35;
+    font-size: var(--resident-secondary);
+    line-height: 1.45;
   }
 
   .app-shell--resident .resident-dues-panel .list-page__exports {
@@ -4852,9 +5269,9 @@ button *,
   }
 
   .app-shell--resident .resident-dues-panel .resident-dues-panel__refresh {
-    width: 2.35rem;
-    min-width: 2.35rem;
-    height: 2.35rem;
+    width: max(44px, 2.75rem);
+    min-width: max(44px, 2.75rem);
+    height: max(44px, 2.75rem);
     padding: 0;
     justify-content: center;
     border-radius: var(--radius-md);
@@ -4882,65 +5299,106 @@ button *,
     display: grid;
   }
 
+  .app-shell--resident .resident-receipts-panel .list-page__exports {
+    grid-template-columns: 1fr 2.75rem 2.75rem;
+    gap: 0.5rem;
+  }
+
+  .receipt-totals {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 0.8fr;
+    padding: 1rem 0;
+    margin: 0;
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .receipt-totals div {
+    min-width: 0;
+    padding: 0 0.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  .receipt-totals div + div {
+    border-left: 1px solid var(--color-border);
+  }
+
+  .receipt-totals dt {
+    color: var(--color-muted);
+    font-size: 0.8125rem;
+  }
+
+  .receipt-totals dd {
+    margin: 0.25rem 0 0;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+
   .app-shell--resident .resident-receipts-panel .list-card__header {
-    align-items: flex-start;
-    gap: 0.6rem;
-    padding-bottom: 0.6rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    overflow-wrap: anywhere;
   }
 
-  .app-shell--resident .resident-receipts-panel .list-card__header h3 {
-    font-size: 0.98rem;
-    line-height: 1.2;
+  @container resident (width < 19rem) {
+    .receipt-totals {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.625rem;
+    }
+
+    .receipt-totals div {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      padding-inline: 1rem;
+      gap: 0.5rem;
+    }
+
+    .receipt-totals div + div {
+      border-left: 0;
+    }
+
+    .receipt-totals dd {
+      margin: 0;
+    }
   }
 
-  .app-shell--resident .resident-receipts-panel .list-card__header p {
-    font-size: 0.78rem;
-    line-height: 1.35;
+  .resident-receipts-card .list-card__header h3 {
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
   }
 
-  .app-shell--resident .resident-receipts-panel .app-status-badge.p-tag {
-    flex: 0 0 auto;
-    max-width: 5.6rem;
-    min-height: 1.45rem;
-    padding: 0.22rem 0.48rem;
-    font-size: 0.68rem;
-    line-height: 1;
-    white-space: nowrap;
+  .resident-receipts-card .list-card__header p {
+    margin-top: 0.25rem;
+    font-size: 0.875rem;
   }
 
-  .app-shell--resident .resident-receipts-panel .app-status-badge .p-tag-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .app-shell--resident .resident-receipts-panel .resident-receipts-card__meta {
+  .resident-receipts-card__meta {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.45rem;
-    padding-block: 0.65rem;
+    gap: 0.5rem;
+    padding-block: 0.875rem;
   }
 
-  .app-shell--resident .resident-receipts-panel .resident-receipts-card__meta .list-card__row {
-    display: grid;
-    align-content: start;
-    gap: 0.2rem;
-    min-width: 0;
-    padding: 0.6rem;
-    border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--color-bg) 72%, var(--color-surface));
+  .resident-receipts-card__meta .list-card__row {
+    display: flex;
+    align-items: baseline;
+    padding: 0;
+    border: 0;
+    font-size: 0.875rem;
+    line-height: 1.4;
   }
 
-  .app-shell--resident .resident-receipts-panel .resident-receipts-card__meta .list-card__row span {
-    font-size: 0.68rem;
-    font-weight: 800;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
+  .resident-receipts-card__meta .list-card__row strong {
+    text-align: right;
+    font-weight: 600;
   }
 
-  .app-shell--resident .resident-receipts-panel .resident-receipts-card__meta .list-card__row strong {
-    text-align: left;
+  .resident-receipts-card .p-button {
+    width: 100%;
   }
 
   .app-shell--resident .list-page__filters {
@@ -4954,58 +5412,184 @@ button *,
     min-height: 2.75rem;
   }
 
+  .p-drawer.resident-drawer {
+    height: auto;
+    max-height: min(85dvh, 44rem);
+    border: 0;
+    border-radius: 1.5rem 1.5rem 0 0;
+    overflow: hidden;
+  }
+
+  .resident-drawer .app-sidebar {
+    height: auto;
+    padding: 0 0 calc(1rem + env(safe-area-inset-bottom));
+    background: var(--color-surface);
+    color: var(--color-text);
+    overflow: visible;
+  }
+
+  .resident-drawer .app-sidebar__header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--color-surface);
+    padding: 1.125rem;
+    font-size: 1.1rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .resident-drawer .app-sidebar__close {
+    top: 0.5rem;
+    right: 0.875rem;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+    color: var(--color-text);
+    background: var(--color-bg);
+  }
+
+  .resident-drawer .app-sidebar nav {
+    margin-top: 0;
+    padding: 0 1rem;
+  }
+
+  .resident-drawer .app-sidebar h3 {
+    font-size: var(--resident-secondary);
+    font-weight: 500;
+    color: var(--color-muted);
+    margin: 1rem 0 0.25rem 0.5rem;
+  }
+
+  .resident-drawer .app-sidebar__link {
+    min-height: 2.875rem;
+    padding: 0.5rem;
+    border: 0;
+    color: var(--color-text);
+    border-radius: 0.75rem;
+  }
+
+  .resident-drawer .app-sidebar__link-text {
+    font-size: 1rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    gap: 0.9rem;
+  }
+
+  .resident-drawer .app-sidebar__link i {
+    color: var(--color-brand);
+  }
+
+  .resident-drawer .app-sidebar__link:is(:active, :hover, .is-active),
+  .resident-drawer .app-sidebar__close:is(:hover, :focus-visible) {
+    background: var(--color-brand-soft);
+    color: var(--color-brand-strong);
+  }
+
   .app-shell--resident .resident-mobile-nav {
-    position: static;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    z-index: 45;
     display: grid;
-    flex: 0 0 auto;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 0.1rem;
+    grid-template-columns: repeat(var(--nav-count), minmax(0, 1fr));
+    flex: none;
     min-height: calc(var(--resident-mobile-nav-height) + env(safe-area-inset-bottom));
-    padding: 0.3rem max(0.4rem, env(safe-area-inset-right))
-      calc(0.3rem + env(safe-area-inset-bottom))
-      max(0.4rem, env(safe-area-inset-left));
+    padding: 0 max(0.25rem, env(safe-area-inset-right)) env(safe-area-inset-bottom)
+      max(0.25rem, env(safe-area-inset-left));
     border-top: 1px solid var(--color-border);
     background: var(--color-surface);
-    box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.08);
+  }
+
+  .resident-mobile-nav::before {
+    content: '';
+    grid-area: 1 / 1;
+    align-self: start;
+    height: 3px;
+    border-radius: 0 0 4px 4px;
+    background: var(--color-brand);
+    transform: translateX(calc(var(--nav-index) * 100%)) scaleX(0.52);
   }
 
   .app-shell--resident .resident-mobile-nav__item {
-    appearance: none;
-    display: inline-grid;
-    min-height: 3rem;
-    place-items: center;
-    gap: 0.15rem;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
+    grid-row: 1;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 0.4rem;
+    padding: 0.5rem 0.1rem;
+    border: 0;
     background: transparent;
     cursor: pointer;
-    font: inherit;
-    font-size: 0.64rem;
-    font-weight: 700;
-    line-height: 1.1;
-    text-align: center;
-    transition: color 100ms ease, background-color 100ms ease, transform 80ms ease;
+    font-size: var(--resident-caption);
+    font-weight: 500;
+    line-height: 1.25;
   }
 
-  .app-shell--resident .resident-mobile-nav__item i {
-    font-size: 1.08rem;
+  .app-shell--resident .resident-mobile-nav__item:first-child {
+    grid-column: 1;
   }
 
-  .app-shell--resident .resident-mobile-nav__item span {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  /* Keep longer tab names clear of their neighbours as text grows. */
+  @container resident (width < 21rem) {
+    .app-shell--resident .resident-mobile-nav {
+      grid-template-columns: repeat(var(--nav-count), minmax(max-content, 1fr));
+    }
+
+    .resident-mobile-nav::before {
+      display: none;
+    }
+
+    .app-shell--resident .resident-mobile-nav__item {
+      padding-inline: 0.2rem;
+      min-width: 44px;
+    }
+
+    .app-shell--resident .resident-mobile-nav__item.is-active {
+      position: relative;
+    }
+
+    .app-shell--resident .resident-mobile-nav__item.is-active::before {
+      content: '';
+      position: absolute;
+      inset: 0 24% auto;
+      height: 3px;
+      border-radius: 0 0 4px 4px;
+      background: var(--color-brand);
+    }
+  }
+
+  /* In very large text mode preserve accessible names and space for content. */
+  @container resident (width < 15.75rem) {
+    .app-shell--resident .resident-mobile-nav {
+      --resident-mobile-nav-height: 64px;
+    }
+
+    .app-shell--resident .resident-mobile-nav__item i {
+      font-size: 26px;
+    }
+
+    .resident-mobile-nav__item span {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+  }
+
+  .resident-mobile-nav__item i {
+    font-size: 1.25rem;
   }
 
   .app-shell--resident .resident-mobile-nav__item.is-active {
-    border-color: transparent;
-    background: color-mix(in srgb, var(--color-brand-soft) 68%, transparent);
     color: var(--color-brand-strong);
+    font-weight: 700;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .resident-mobile-nav::before {
+      transition: transform 240ms var(--resident-ease);
+    }
+
+    .resident-mobile-nav__item i {
+      transition: transform 150ms var(--resident-ease);
+    }
   }
 
   .landing-page {
@@ -5457,14 +6041,6 @@ button *,
     box-shadow: none;
   }
 
-  .app-shell--resident .resident-dues-panel .resident-due-card::before {
-    content: '';
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 0.22rem;
-    background: color-mix(in srgb, var(--color-brand) 58%, var(--color-border));
-  }
-
   .app-shell--resident .resident-dues-panel .resident-due-card__header {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -5474,13 +6050,13 @@ button *,
   }
 
   .app-shell--resident .resident-dues-panel .resident-due-card__header h3 {
-    font-size: 1.02rem;
-    font-weight: 900;
+    font-size: 1rem;
+    font-weight: 700;
   }
 
   .app-shell--resident .resident-dues-panel .resident-due-card__header p {
     margin-top: 0.15rem;
-    font-size: 0.78rem;
+    font-size: var(--resident-secondary);
     line-height: 1.25;
   }
 
@@ -5506,12 +6082,16 @@ button *,
 
   .app-shell--resident .resident-dues-panel .resident-due-card__amount span,
   .app-shell--resident .resident-dues-panel .resident-due-card__meta-grid span {
-    font-size: 0.7rem;
-    letter-spacing: 0;
+    font-size: var(--resident-meta);
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: normal;
+    text-transform: none;
+    overflow-wrap: anywhere;
   }
 
   .app-shell--resident .resident-dues-panel .resident-due-card__amount strong {
-    font-size: 0.98rem;
+    font-size: 1rem;
     line-height: 1.2;
   }
 
@@ -5524,7 +6104,7 @@ button *,
   }
 
   .app-shell--resident .resident-dues-panel .resident-due-card__amount small {
-    font-size: 0.7rem;
+    font-size: var(--resident-meta);
   }
 
   .app-shell--resident .resident-dues-panel .resident-due-card__meta-grid {
@@ -5543,30 +6123,26 @@ button *,
   }
 
   .app-shell--resident .resident-dues-panel .resident-due-card .billing-advance-state p {
-    font-size: 0.76rem;
+    font-size: var(--resident-secondary);
   }
 
   .app-shell--resident .resident-dues-panel .resident-mobile-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.45rem;
     padding-top: 0.15rem;
   }
 
-  .app-shell--resident .resident-dues-panel .resident-mobile-actions .p-button:last-child {
-    grid-column: auto;
-  }
-
   .app-shell--resident .resident-dues-panel .resident-mobile-actions .p-button {
-    min-height: 2.35rem;
-    padding-inline: 0.55rem;
+    flex: 1 0 auto;
+    width: auto;
+    max-width: 100%;
+    min-height: max(44px, 2.75rem);
+    padding-inline: 0.5rem;
     border-radius: var(--radius-md);
-    font-size: 0.78rem;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-mobile-actions .p-button .p-button-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: var(--resident-secondary);
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .resident-mobile-actions {
@@ -5646,12 +6222,6 @@ button *,
     padding-inline: 0.55rem;
   }
 
-  .app-shell--resident .surface-grid {
-    margin-inline: -0.55rem;
-    padding-inline: 0.55rem;
-    scroll-padding-inline: 0.55rem;
-  }
-
   .public-hero {
     min-height: auto;
     padding: 1rem;
@@ -5685,15 +6255,6 @@ button *,
     text-align: left;
   }
 
-  .app-shell--resident .resident-receipts-panel .list-card__header {
-    display: flex;
-  }
-
-  .app-shell--resident .resident-receipts-panel .resident-receipts-card__meta .list-card__row {
-    display: grid;
-    grid-template-columns: 1fr;
-  }
-
   .resident-due-card__header {
     display: flex;
   }
@@ -5722,24 +6283,19 @@ button *,
     gap: 0.4rem;
   }
 
+  @container resident (width < 18rem) {
+    .app-shell--resident .resident-dues-panel .resident-due-card__amount-strip,
+    .app-shell--resident .resident-dues-panel .resident-due-card__meta-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
   .app-shell--resident .resident-dues-panel .resident-due-card__amount {
     padding: 0.58rem;
   }
 
   .app-shell--resident .resident-dues-panel .resident-due-card__amount--balance {
     padding: 0.62rem;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-due-card__amount span {
-    font-size: 0.64rem;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-due-card__amount strong {
-    font-size: 0.88rem;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-due-card__amount--balance strong {
-    font-size: 1rem;
   }
 
   .resident-due-card__amount-strip,
@@ -5753,25 +6309,6 @@ button *,
 
   .resident-mobile-actions {
     grid-template-columns: 1fr;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-mobile-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.32rem;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-mobile-actions .p-button:last-child {
-    grid-column: auto;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-mobile-actions .p-button {
-    min-height: 2.3rem;
-    padding-inline: 0.25rem;
-    font-size: 0.68rem;
-  }
-
-  .app-shell--resident .resident-dues-panel .resident-mobile-actions .p-button-icon {
-    font-size: 0.78rem;
   }
 
   .qr-status-card h2,
@@ -5802,7 +6339,35 @@ button *,
     display: inline-flex;
   }
 
-  .app-mobile-drawer {
+  .app-mobile-drawer:not(.app-entry-drawer) {
     display: none;
+  }
+}
+
+.p-drawer:is(.resident-drawer, .app-entry-drawer).p-drawer-enter-active {
+  animation-duration: 280ms;
+}
+
+.p-drawer:is(.resident-drawer, .app-entry-drawer).p-drawer-leave-active {
+  animation-duration: 200ms;
+}
+
+.p-drawer-mask:has(.resident-drawer, .app-entry-drawer) {
+  animation-duration: 200ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p-drawer:is(.resident-drawer, .app-entry-drawer):is(.p-drawer-enter-active, .p-drawer-leave-active) {
+    animation: none;
+  }
+
+  .p-drawer:is(.resident-drawer, .app-entry-drawer),
+  .app-shell--resident .resident-ticket-list__link .ticket-summary-card {
+    transition: none;
+    transform: none;
+  }
+
+  .p-drawer-mask:has(.resident-drawer, .app-entry-drawer) {
+    animation-duration: 1ms;
   }
 }

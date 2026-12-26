@@ -6,6 +6,7 @@ import { closedTicketStatuses } from '~/shared/service-requests'
 const props = defineProps<{
   ticket: ServiceRequestSummary
   compact?: boolean
+  pageTitle?: boolean
 }>()
 
 const locationLabel = (ticket: ServiceRequestSummary) =>
@@ -31,8 +32,12 @@ const isClosedTicket = computed(() =>
   >
     <div class="ticket-summary-card__main">
       <div>
-        <p class="eyebrow">{{ ticket.requestNumber }}</p>
-        <h3>{{ ticket.title }}</h3>
+        <div class="ticket-summary-card__reference">
+          <p class="eyebrow">{{ ticket.requestNumber }}</p>
+          <slot name="action" />
+        </div>
+        <h1 v-if="pageTitle">{{ ticket.title }}</h1>
+        <h3 v-else>{{ ticket.title }}</h3>
       </div>
       <div class="ticket-summary-card__tags">
         <PriorityTag :priority="ticket.priority" />
@@ -99,6 +104,7 @@ const isClosedTicket = computed(() =>
   min-width: 0;
 }
 
+.ticket-summary-card h1,
 .ticket-summary-card h3,
 .ticket-summary-card p {
   margin: 0;

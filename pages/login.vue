@@ -11,7 +11,6 @@ definePageMeta({
 const authStore = useAuthStore()
 const route = useRoute()
 const toast = useToast()
-const pushNotifications = usePushNotifications()
 
 const form = reactive({
   email: '',
@@ -39,10 +38,6 @@ const submit = async () => {
       return
     }
 
-    if (me) {
-      void pushNotifications.subscribe({ requestPermission: false, showErrorToast: false })
-    }
-
     await navigateTo(allowedRedirect ?? me?.landingRoute ?? '/', { replace: true })
   } catch {
     toast.add({
@@ -60,8 +55,10 @@ const submit = async () => {
 <template>
   <section class="auth-page auth-page--login">
     <div class="auth-card">
-      <AppBrandLogo class="auth-card__logo" />
-      <Tag severity="contrast" value="Account Access" rounded />
+      <NuxtLink class="entry-brand" to="/" aria-label="AJOWA home">
+        <AppBrandLogo />
+        AJOWA
+      </NuxtLink>
       <h1>Welcome back</h1>
       <p>Sign in with your AJOWA email and password.</p>
 
@@ -72,13 +69,13 @@ const submit = async () => {
       <form class="auth-form" @submit.prevent="submit">
         <label>
           <span>Email</span>
-          <InputText v-model="form.email" type="email" autocomplete="email" />
+          <InputText v-model="form.email" required type="email" autocomplete="email" />
         </label>
         <label>
           <span>Password</span>
-          <Password v-model="form.password" toggle-mask :feedback="false" input-class="w-full" autocomplete="current-password" />
+          <Password v-model="form.password" required toggle-mask :feedback="false" input-class="w-full" autocomplete="current-password" />
         </label>
-        <Button type="submit" label="Login" :loading="loading" />
+        <Button type="submit" label="Login" icon="pi pi-arrow-right" icon-pos="right" :loading="loading" />
       </form>
 
       <div class="auth-links">

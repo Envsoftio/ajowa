@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ajowa-app-v7'
+const CACHE_NAME = 'ajowa-app-v9'
 const DEFAULT_NOTIFICATION_LINK = '/my/notifications'
 const APP_SHELL = [
   '/launch.html',
@@ -39,7 +39,7 @@ const normalizeNotificationLink = (link) => {
   try {
     const url = new URL(rawLink, self.location.origin)
 
-    if (url.origin !== self.location.origin) {
+    if (url.origin !== self.location.origin || url.pathname.startsWith('//')) {
       return DEFAULT_NOTIFICATION_LINK
     }
 
@@ -78,7 +78,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     Promise.all([
       caches.keys().then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))),
+        Promise.all(keys.filter((key) => key.startsWith('ajowa-app-') && key !== CACHE_NAME).map((key) => caches.delete(key))),
       ),
       self.registration.navigationPreload?.enable().catch(() => undefined),
     ]),
@@ -93,13 +93,21 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return
   if (url.pathname.startsWith('/api/')) return
 
-  // The launch page contains no user data, so it is safe to serve immediately
-  // while the app checks the session in the background. Authenticated Nuxt
-  // documents remain network-only below to avoid caching private HTML.
+  // Only this prerendered public document is reusable. Authenticated Nuxt
+  // documents and API responses are never stored. Keep the next launch current
+  // with the browser's parallel navigation preload, including new chunk URLs.
   if (request.mode === 'navigate' && url.pathname === '/launch.html') {
-    event.respondWith(
-      caches.match('/launch.html').then((cached) => cached || fetch(request)),
-    )
+    const cached = caches.open(CACHE_NAME).then((cache) => cache.match('/launch.html')).catch(() => null)
+    const latest = Promise.resolve(event.preloadResponse)
+      .then((preloaded) => preloaded || fetch(request))
+      .catch(() => null)
+    event.waitUntil(latest.then(async (response) => {
+      if (!response?.ok || response.redirected || new URL(response.url).pathname !== '/launch.html') return
+      const copy = response.clone()
+      const cache = await caches.open(CACHE_NAME)
+      await cache.put('/launch.html', copy)
+    }).catch(() => undefined))
+    event.respondWith(cached.then(async (shell) => shell || await latest || Response.error()))
     return
   }
 
@@ -119,7 +127,8 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  const isVersionedAppAsset = url.pathname.startsWith('/_nuxt/')
+  // Build manifests and payloads can change at a stable URL. Let HTTP handle them.
+  const isVersionedAppAsset = /^\/_nuxt\/[^/]+\.(?:js|css|woff2?|svg|png|webp)$/.test(url.pathname)
   const isStaticAppAsset = APP_SHELL.includes(url.pathname)
 
   if (!isVersionedAppAsset && !isStaticAppAsset) return
@@ -181,31 +190,56 @@ self.addEventListener('push', (event) => {
   )
 })
 
+// Only the mounted app acknowledges the message. Older or suspended windows
+// fall back to a normal navigation instead of silently swallowing a tap.
+const routeInApp = (client, link) => new Promise((resolve) => {
+  const channel = new MessageChannel()
+  const finish = (handled) => {
+    clearTimeout(timeout)
+    channel.port1.close()
+    resolve(handled)
+  }
+  const timeout = setTimeout(() => finish(false), 600)
+  channel.port1.onmessage = (event) => finish(event.data === 'accepted')
+  try {
+    client.postMessage({ type: 'AJOWA_OPEN_NOTIFICATION', link }, [channel.port2])
+  } catch {
+    finish(false)
+  }
+})
+
+const openNotification = async (link) => {
+  const target = new URL(link, self.location.origin)
+  const resident = target.pathname.startsWith('/my/')
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  // Client.url can still be the initial document after client-side routing.
+  const candidates = windows.filter((client) => client.frameType !== 'nested' && client.focus)
+  const client = resident
+    ? candidates.find((client) => new URL(client.url).pathname.startsWith('/my/')) ||
+      candidates.find((client) => ['/launch.html', '/login', '/'].includes(new URL(client.url).pathname))
+    : candidates[0]
+
+  // The static shell starts Nuxt without waiting for an authenticated SSR document.
+  const start = resident ? new URL('/launch.html', self.location.origin) : target
+  if (resident) start.hash = encodeURIComponent(link)
+
+  if (client) {
+    const focused = await client.focus().catch(() => null)
+    if (focused && resident && await routeInApp(client, link)) return
+    if (client.navigate) {
+      const navigated = await client.navigate(start.href).catch(() => null)
+      if (navigated) {
+        if (!focused) await navigated.focus().catch(() => undefined)
+        return
+      }
+    }
+  }
+  return self.clients.openWindow(start.href)
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const link = normalizeNotificationLink(event.notification.data?.link)
-  const targetUrl = new URL(link, self.location.origin).href
-
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
-      for (const client of clients) {
-        if (!('focus' in client)) {
-          continue
-        }
-
-        if ('navigate' in client) {
-          const navigatedClient = await client.navigate(targetUrl).catch(() => null)
-          if (navigatedClient && 'focus' in navigatedClient) {
-            return navigatedClient.focus()
-          }
-        }
-
-        return client.focus()
-      }
-
-      return self.clients.openWindow(targetUrl)
-    }),
-  )
+  event.waitUntil(openNotification(normalizeNotificationLink(event.notification.data?.link)))
 })
 
 self.addEventListener('pushsubscriptionchange', (event) => {

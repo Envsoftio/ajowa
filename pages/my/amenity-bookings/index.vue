@@ -15,8 +15,8 @@ definePageMeta({
 })
 
 const api = useApi()
+const mobile = useResidentMobile()
 const router = useRouter()
-const search = ref('')
 const query = reactive({
   page: 1,
   pageSize: 20,
@@ -25,18 +25,25 @@ const query = reactive({
   amenityId: '',
 })
 
-const bookingsAsyncData = useResidentAsyncData('my-amenity-bookings', () =>
+const listRoot = useResidentListReturn(query)
+const search = ref(query.search)
+
+const bookingsAsyncData = useResidentAsyncData(
+  'my-amenity-bookings',
+  (signal) =>
     api<{ ok: true; data: { items: AmenityBookingSummary[]; total: number } }>('/api/my/amenity-bookings', {
       query,
+      signal,
+      showErrorToast: false,
     }),
-    { watch: [query] },
-  )
+  { watch: [query] },
+)
 const optionsAsyncData = useResidentAsyncData('my-amenity-options-list', () =>
-  api<{ ok: true; data: { amenities: AmenitySummary[] } }>('/api/my/amenities'),
+  api<{ ok: true; data: { amenities: AmenitySummary[] } }>('/api/my/amenities', { showErrorToast: false }),
 )
 
-const { data, pending, refresh } = bookingsAsyncData
-const { data: optionsData } = optionsAsyncData
+const { data, pending, refreshing, changingFilters, refreshFailed, error, refresh } = bookingsAsyncData
+const { data: optionsData, pending: loadingAmenities, error: amenitiesError, refresh: refreshAmenities } = optionsAsyncData
 
 const bookings = computed(() => data.value?.data.items ?? [])
 const totalRecords = computed(() => data.value?.data.total ?? 0)
@@ -46,11 +53,11 @@ const statusOptions = computed(() => [
   ...amenityBookingStatuses.map((status) => ({ label: amenityBookingStatusLabels[status], value: status })),
 ])
 
-const formatDate = (value: string) =>
-  new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' }).format(new Date(value))
+const dateFormatter = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' })
+const formatDate = (value: string) => dateFormatter.format(new Date(value))
 
-const formatTime = (value: string) =>
-  new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit' }).format(new Date(value))
+const timeFormatter = new Intl.DateTimeFormat('en-IN', { hour: '2-digit', minute: '2-digit' })
+const formatTime = (value: string) => timeFormatter.format(new Date(value))
 
 const onSearch = () => {
   query.page = 1
@@ -65,21 +72,21 @@ const updateFilter = (key: 'status' | 'amenityId', value: string | null) => {
 
 <template>
   <div class="landing-page">
-    <section class="list-page surface-card">
+    <section class="list-page surface-card resident-bookings-panel">
       <header class="list-page__header">
         <div>
           <h1>My bookings</h1>
           <p>Track clubhouse and amenity requests across your linked flats.</p>
         </div>
         <div class="list-page__exports">
-          <Button label="New booking" icon="pi pi-plus" as="a" href="/my/amenity-bookings/new" />
+          <Button label="New booking" icon="pi pi-plus" as="router-link" to="/my/amenity-bookings/new" />
         </div>
       </header>
 
       <div class="list-page__toolbar">
         <IconField class="list-page__search">
           <InputIcon class="pi pi-search" />
-          <InputText v-model="search" placeholder="Search booking number or amenity" @keydown.enter="onSearch" />
+          <InputText v-model="search" placeholder="Search bookings" aria-label="Search booking number or amenity" @keydown.enter="onSearch" />
         </IconField>
         <div class="list-page__filters">
           <Select
@@ -97,14 +104,19 @@ const updateFilter = (key: 'status' | 'amenityId', value: string | null) => {
             option-value="id"
             show-clear
             placeholder="Amenity"
+            :loading="loadingAmenities"
+            :disabled="loadingAmenities || !!amenitiesError"
             @update:model-value="updateFilter('amenityId', $event)"
           />
           <Button label="Search" icon="pi pi-search" @click="onSearch" />
-          <Button label="Refresh" icon="pi pi-refresh" severity="secondary" outlined @click="() => refresh()" />
+          <Button :disabled="pending" :loading="refreshing" label="Refresh" icon="pi pi-refresh" severity="secondary" outlined @click="() => refresh()" />
         </div>
       </div>
 
-      <AppSkeletonState v-if="pending" />
+      <AppRefreshWarning v-if="amenitiesError" message="Couldn’t load the amenity filter." :refreshing="loadingAmenities" @retry="refreshAmenities" />
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+      <AppSkeletonState v-if="pending || changingFilters" variant="receipt" label="Loading bookings" />
+      <ResidentLoadError v-else-if="error" title="Couldn’t load bookings" @retry="refresh" />
       <AppState
         v-else-if="bookings.length === 0"
         variant="empty"
@@ -114,11 +126,13 @@ const updateFilter = (key: 'status' | 'amenityId', value: string | null) => {
 
       <template v-else>
         <AppDataTable
+          :export-only="mobile"
           :value="bookings"
           export-source="/api/my/amenity-bookings"
           :export-query="query"
           export-name="my-amenity-bookings"
           paginator
+          :first="(query.page - 1) * query.pageSize"
           :rows="query.pageSize"
           :total-records="totalRecords"
           :lazy="true"
@@ -166,12 +180,12 @@ const updateFilter = (key: 'status' | 'amenityId', value: string | null) => {
           </Column>
         </AppDataTable>
 
-        <div class="list-page__cards amenity-booking-cards">
-          <article v-for="booking in bookings" :key="booking.id" class="list-card">
+        <div v-if="mobile" ref="listRoot" class="list-page__cards amenity-booking-cards">
+          <article v-for="booking in bookings" :key="booking.id" :data-list-id="booking.id" class="list-card">
             <div class="list-card__header">
               <div>
-                <h3>{{ booking.bookingNumber }}</h3>
-                <p>{{ booking.amenityName }} · {{ booking.flatLabel }}</p>
+                <h3>{{ booking.amenityName }}</h3>
+                <p>{{ booking.flatLabel }} · {{ booking.bookingNumber }}</p>
               </div>
               <Tag
                 :severity="amenityBookingStatusSeverity(booking.status)"
@@ -188,9 +202,15 @@ const updateFilter = (key: 'status' | 'amenityId', value: string | null) => {
               <strong>{{ formatTime(booking.startsAt) }} - {{ formatTime(booking.endsAt) }}</strong>
             </div>
             <div class="admin-inline-actions">
-              <Button label="View" icon="pi pi-eye" size="small" outlined @click="router.push(`/my/amenity-bookings/${booking.id}`)" />
+              <Button label="View booking" icon="pi pi-arrow-right" icon-pos="right" size="small" outlined @click="router.push(`/my/amenity-bookings/${booking.id}`)" />
             </div>
           </article>
+          <ResidentPageControls
+            v-model:page="query.page"
+            :page-size="query.pageSize"
+            :total="totalRecords"
+            :busy="refreshing"
+          />
         </div>
       </template>
     </section>
@@ -198,7 +218,52 @@ const updateFilter = (key: 'status' | 'amenityId', value: string | null) => {
 </template>
 
 <style scoped>
-.amenity-booking-cards {
-  margin-top: 1rem;
+@media (max-width: 768px) {
+  .resident-bookings-panel .list-page__toolbar {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+
+  .resident-bookings-panel .list-page__filters :deep(.p-select-label) {
+    padding-inline: 0.625rem 0;
+  }
+
+  .resident-bookings-panel .list-page__filters :deep(.p-select-dropdown) {
+    width: 2rem;
+  }
+
+  .resident-bookings-panel .list-page__toolbar .list-page__filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .amenity-booking-cards .list-card__header {
+    display: flex;
+    flex-wrap: wrap-reverse;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .amenity-booking-cards .list-card__header > div {
+    flex: 1 1 11rem;
+  }
+
+  .amenity-booking-cards .list-card__header p {
+    margin-top: 0.3rem;
+    font-size: var(--resident-secondary);
+    line-height: 1.45;
+  }
+
+  .amenity-booking-cards .list-card__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    font-size: 0.875rem;
+    border: 0;
+  }
+
+  .amenity-booking-cards .admin-inline-actions :deep(.p-button) {
+    width: 100%;
+    margin-top: 0.5rem;
+  }
 }
 </style>

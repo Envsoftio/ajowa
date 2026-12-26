@@ -175,6 +175,7 @@ const handlePushMessage = (event: MessageEvent) => {
 const refreshPushSubscription = async () => {
   const sessionId = authStore.me?.session.id
   if (!sessionId || pushAttemptedForSession === sessionId) return
+  if (!('Notification' in window) || Notification.permission !== 'granted') return
 
   pushAttemptedForSession = sessionId
   try {
@@ -189,8 +190,10 @@ const start = () => {
 
   notificationsStore.hydrateSoundPreference()
   bindSoundUnlock()
-  void refreshPushSubscription()
-  void refreshNotifications({ force: !notificationsStore.loaded })
+  onNuxtReady(() => {
+    if (authStore.isAuthenticated) void refreshPushSubscription()
+  })
+  void refreshNotifications()
   navigator.serviceWorker?.addEventListener('message', handlePushMessage)
 }
 

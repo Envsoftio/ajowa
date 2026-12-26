@@ -110,13 +110,13 @@ const dragState = reactive({
   offsetY: 0,
 })
 
-const { data, pending, refresh } = useResidentAsyncData(
+const { data, pending, error, refreshing, refreshFailed, refresh } = useResidentAsyncData(
   'my-profile',
-  () => api<ResidentProfileResponse>('/api/my/profile'),
+  () => api<ResidentProfileResponse>('/api/my/profile', { showErrorToast: false }),
 )
-const { data: familyData, pending: familyPending, refresh: refreshFamilyMembers } = useResidentAsyncData(
+const { data: familyData, pending: familyPending, error: familyLoadError, refreshing: familyRefreshing, refreshFailed: familyStale, refresh: refreshFamilyMembers } = useResidentAsyncData(
   'my-family-members',
-  () => api<FamilyMembersResponse>('/api/my/family-members'),
+  () => api<FamilyMembersResponse>('/api/my/family-members', { showErrorToast: false }),
 )
 
 const profile = computed(() => data.value?.data ?? null)
@@ -647,17 +647,17 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="landing-page">
-    <section class="surface-card resident-profile-panel">
+    <section class="list-page surface-card resident-profile-panel">
       <header class="list-page__header">
         <div>
-          <p class="eyebrow">Account</p>
           <h1>My Profile</h1>
           <p>Keep your gate profile photo current for QR verification.</p>
         </div>
-        <Button label="Refresh" icon="pi pi-refresh" severity="secondary" outlined @click="() => refresh()" />
+        <Button class="resident-refresh" aria-label="Refresh profile" label="Refresh" icon="pi pi-refresh" severity="secondary" outlined :disabled="pending" :loading="refreshing" @click="() => refresh()" />
       </header>
 
-      <AppSkeletonState v-if="pending" />
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+      <AppSkeletonState v-if="pending" label="Loading profile" />
 
       <div v-else-if="profile" class="resident-profile-grid">
         <section class="resident-photo-panel">
@@ -666,9 +666,7 @@ onBeforeUnmount(() => {
               v-if="photoUrl"
               :src="photoUrl"
               :alt="profile.fullName"
-              loading="lazy"
               decoding="async"
-              fetchpriority="low"
             >
             <span v-else>{{ initials }}</span>
           </div>
@@ -695,13 +693,12 @@ onBeforeUnmount(() => {
           <Message v-if="uploadError && !cropDialogVisible" severity="error" :closable="false">
             {{ uploadError }}
           </Message>
-          <p class="resident-photo-note">PNG, JPG, or WebP. Crop your photo before upload. The saved profile photo is round, 512px, and must stay under 1 MB.</p>
+          <p class="resident-photo-note">Choose a PNG, JPG or WebP and crop it before uploading. The round 512px photo must be under 1 MB.</p>
         </section>
 
         <section class="resident-profile-details">
           <div class="admin-form-section__header">
             <div>
-              <p class="eyebrow">Profile</p>
               <h2>{{ profile.fullName }}</h2>
             </div>
             <Tag value="Resident" severity="success" rounded />
@@ -719,16 +716,17 @@ onBeforeUnmount(() => {
       <section v-if="profile" class="family-access-panel">
         <header class="admin-form-section__header">
           <div>
-            <p class="eyebrow">Family Access</p>
             <h2>Household Members</h2>
           </div>
           <div class="resident-family-actions">
-            <Tag :value="`${familyMembers.length}/${maxFamilyMembers}`" severity="info" rounded />
-            <Button label="Refresh" icon="pi pi-refresh" severity="secondary" outlined size="small" @click="() => refreshFamilyMembers()" />
+            <Tag v-if="family" :value="`${familyMembers.length}/${maxFamilyMembers}`" severity="info" rounded />
+            <Button class="resident-refresh" aria-label="Refresh household members" label="Refresh" icon="pi pi-refresh" severity="secondary" outlined size="small" :disabled="familyPending" :loading="familyRefreshing" @click="() => refreshFamilyMembers()" />
           </div>
         </header>
 
-        <AppSkeletonState v-if="familyPending" />
+        <AppRefreshWarning v-if="familyStale" :refreshing="familyRefreshing" @retry="refreshFamilyMembers" />
+        <AppSkeletonState v-if="familyPending" label="Loading household members" />
+        <ResidentLoadError v-else-if="familyLoadError" title="Couldn’t load household members" @retry="refreshFamilyMembers" />
 
         <template v-else>
           <Message v-if="!familyFlats.length" severity="warn" :closable="false">
@@ -850,12 +848,7 @@ onBeforeUnmount(() => {
         </template>
       </section>
 
-      <AppState
-        v-else
-        variant="error"
-        title="Profile unavailable"
-        message="Your resident profile could not be loaded."
-      />
+      <ResidentLoadError v-else-if="error" title="Couldn’t load your profile" @retry="refresh" />
     </section>
 
     <Dialog
@@ -1183,16 +1176,90 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 768px) {
+  .resident-profile-panel,
   .resident-profile-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .resident-profile-grid,
+  .family-access-panel {
+    background: var(--color-surface);
+    border-radius: var(--radius-lg);
+    padding: 1rem;
+    border: 1px solid var(--color-border);
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+
+  .resident-photo-panel {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem 1rem;
   }
 
   .resident-photo-preview {
-    max-width: 220px;
+    width: 4.5rem;
+    font-size: 1.5rem;
+    background: var(--color-brand-soft);
+    color: var(--color-brand-strong);
+  }
+
+  .resident-photo-note,
+  .resident-photo-panel :deep(.p-message) {
+    grid-column: 1 / -1;
+    font-size: var(--resident-secondary);
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+
+  .resident-profile-panel .admin-form-section__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0;
+  }
+
+  .resident-profile-panel .admin-form-section__header h2 {
+    font-size: 1.125rem;
+    line-height: 1.3;
+    margin: 0;
+  }
+
+  .resident-profile-details {
+    gap: 0.75rem;
   }
 
   .resident-contact-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .resident-contact-item {
+    padding: 0.65rem 0;
+    border-radius: 0;
+    border: none;
+    border-top: 1px solid var(--color-border);
+    gap: 0.15rem;
+  }
+
+  .resident-contact-item:last-child {
+    padding-bottom: 0;
+  }
+
+  .resident-contact-item span {
+    color: var(--color-muted);
+    text-transform: none;
+    font-weight: 500;
+  }
+
+  .resident-contact-item strong {
+    font-size: 1rem;
+    line-height: 1.4;
+    font-weight: 600;
   }
 
   .resident-family-actions,
@@ -1200,7 +1267,10 @@ onBeforeUnmount(() => {
     justify-content: stretch;
   }
 
-  .resident-family-actions :deep(.p-button),
+  .resident-family-actions :deep(.p-button) {
+    flex: 0 0 2.75rem;
+  }
+
   .family-member-form__actions :deep(.p-button) {
     flex: 1 1 9rem;
   }

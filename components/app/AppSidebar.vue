@@ -6,6 +6,7 @@ import { shellNavigation } from '~/shared/shell'
 
 const props = defineProps<{
   shell: AppShellType
+  quickLinks?: AppNavItem[] | undefined
 }>()
 
 const appStore = useAppStore()
@@ -15,7 +16,7 @@ const route = useRoute()
 const getPathname = (value: string) => value.split(/[?#]/)[0] || '/'
 
 const shouldShowNavItem = (item: AppNavItem, me: AuthMe) => {
-  if (!canUserAccessRoute(item.to, me.user)) {
+  if (props.quickLinks?.some((link) => link.to === item.to) || !canUserAccessRoute(item.to, me.user)) {
     return false
   }
 
@@ -90,10 +91,11 @@ watch(
       >
         <i class="pi pi-times" aria-hidden="true" />
       </button>
-      <NuxtLink to="/" class="app-sidebar__brand" aria-label="AJOWA home">
+      <strong v-if="quickLinks">More</strong>
+      <NuxtLink v-else to="/" class="app-sidebar__brand" aria-label="AJOWA home">
         <AppBrandLogo />
       </NuxtLink>
-      <p class="eyebrow">Navigation</p>
+      <p v-if="!quickLinks" class="eyebrow">Navigation</p>
     </div>
     <nav class="app-sidebar__nav" aria-label="Primary">
       <section
@@ -102,7 +104,9 @@ watch(
         class="app-sidebar__group"
         :class="{ 'is-open': isGroupOpen(group), 'is-active': isGroupActive(group) }"
       >
+        <h3 v-if="quickLinks">{{ group.label }}</h3>
         <button
+          v-else
           type="button"
           class="app-sidebar__group-toggle"
           :aria-expanded="isGroupOpen(group)"
@@ -116,7 +120,7 @@ watch(
           <i class="pi pi-chevron-down app-sidebar__group-chevron" aria-hidden="true" />
         </button>
 
-        <div v-show="isGroupOpen(group)" :id="getPanelId(group)" class="app-sidebar__group-items">
+        <div v-show="quickLinks || isGroupOpen(group)" :id="quickLinks ? undefined : getPanelId(group)" class="app-sidebar__group-items">
           <NuxtLink
             v-for="item in group.items"
             :key="item.label"

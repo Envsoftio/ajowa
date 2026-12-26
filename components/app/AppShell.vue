@@ -56,6 +56,11 @@ const isResidentNavItemActive = (item: AppNavItem) => {
   return route.path === pathname || route.path.startsWith(`${pathname}/`)
 }
 
+const activeNavIndex = computed(() => {
+  const index = residentMobileNavItems.value.findIndex(isResidentNavItemActive)
+  return appStore.sidebarOpen || index < 0 ? residentMobileNavItems.value.length : index
+})
+
 const getResidentMobileLabel = (item: AppNavItem) =>
   item.label
     .replace(/^My\s+/i, '')
@@ -64,13 +69,26 @@ const getResidentMobileLabel = (item: AppNavItem) =>
 
 watch(
   () => route.fullPath,
-  async () => {
+  async (to, from) => {
     await nextTick()
 
+    // The notice list restores its own position and focus when closing a detail.
+    if (getPathname(from) === '/my/notices' && getPathname(to) === '/my/notices' && !route.query.notice) return
     contentRef.value?.scrollTo({ top: 0, left: 0, behavior: 'auto' })
 
     if (import.meta.client && window.matchMedia('(max-width: 768px)').matches) {
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+
+      // The bars stay fixed. Incoming tabs can be used immediately.
+      if (!showResidentMobileNav.value || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      const start = residentMobileNavRank.get(getPathname(from))
+      const end = residentMobileNavRank.get(getPathname(to))
+      if (start == null || end == null || start === end) return
+      const offset = Math.sign(end - start) * 14
+      contentRef.value?.querySelector(':scope > .landing-page')?.animate(
+        [{ transform: `translateX(${offset}px)`, opacity: 0.78 }, { transform: 'none', opacity: 1 }],
+        { duration: 190, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' },
+      )
     }
   },
 )
@@ -86,7 +104,7 @@ watch(
       { 'app-shell--sidebar-collapsed': appStore.desktopSidebarCollapsed },
     ]"
   >
-    <Toast />
+    <Toast :class="{ 'resident-toast': shell === 'resident' }" />
     <ConfirmDialog />
     <ResidentPhotoPreviewDialog />
     <AppNotificationListener />
@@ -99,63 +117,36 @@ watch(
       </div>
     </Transition>
     <div class="app-shell__layout">
-      <AppSidebar :shell="shell" />
+      <AppSidebar v-if="!isCompactPublicShell" :shell="shell" />
       <div class="app-frame">
-        <AppTopbar :shell="shell" />
-        <Drawer v-model:visible="appStore.sidebarOpen" position="left" class="app-mobile-drawer">
-          <AppSidebar :shell="shell" />
+        <AppTopbar :shell="shell" :compact="isCompactPublicShell" />
+        <Drawer
+          v-model:visible="appStore.sidebarOpen"
+          :position="shell === 'resident' ? 'bottom' : 'left'"
+          class="app-mobile-drawer"
+          :class="{ 'app-entry-drawer': isCompactPublicShell, 'resident-drawer': shell === 'resident' }"
+          aria-label="Navigation"
+        >
+          <AppSidebar :shell="shell" :quick-links="shell === 'resident' ? residentMobileNavItems : undefined" />
         </Drawer>
         <main ref="contentRef" class="app-content">
           <AppBreadcrumb v-if="!isCompactPublicShell" :shell="shell" />
           <slot />
+          <AppFooter v-if="shell === 'resident'" />
         </main>
-        <footer v-if="!isCompactPublicShell" class="app-footer">
-          <span class="app-footer__content">
-            Developed by
-            <a
-              class="app-footer__link"
-              href="https://envsoft.io?utm_source=ajowa&utm_medium=footer"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Envsoft Solutions LLP
-            </a>
-            and
-            <a
-              class="app-footer__link"
-              href="https://proctorplus.io?utm_source=ajowa&utm_medium=footer"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Proctor+
-            </a>
-            <!-- <template v-if="shell === 'public'">
-              <span class="app-footer__separator">|</span>
-              <NuxtLink class="app-footer__link" to="/policy">
-                Policy
-              </NuxtLink>
-              <span class="app-footer__separator">|</span>
-              <NuxtLink class="app-footer__link" to="/refund-policy">
-                Refund Policy
-              </NuxtLink>
-              <span class="app-footer__separator">|</span>
-              <NuxtLink class="app-footer__link" to="/terms-and-conditions">
-                Terms &amp; Conditions
-              </NuxtLink>
-            </template> -->
-          </span>
-        </footer>
+        <AppFooter v-if="shell !== 'resident' && !isCompactPublicShell" />
         <nav
           v-if="showResidentMobileNav"
           class="resident-mobile-nav"
+          :style="{ '--nav-count': residentMobileNavItems.length + 1, '--nav-index': activeNavIndex }"
           aria-label="Resident quick navigation"
         >
           <NuxtLink
-            v-for="item in residentMobileNavItems"
+            v-for="(item, index) in residentMobileNavItems"
             :key="item.to"
             :to="item.to"
             class="resident-mobile-nav__item"
-            :class="{ 'is-active': isResidentNavItemActive(item) }"
+            :class="{ 'is-active': index === activeNavIndex }"
             :aria-current="isResidentNavItemActive(item) ? 'page' : undefined"
           >
             <i :class="item.icon" aria-hidden="true" />
@@ -164,7 +155,8 @@ watch(
           <button
             type="button"
             class="resident-mobile-nav__item resident-mobile-nav__item--menu"
-            :class="{ 'is-active': appStore.sidebarOpen }"
+            :class="{ 'is-active': activeNavIndex === residentMobileNavItems.length }"
+            :aria-expanded="appStore.sidebarOpen"
             aria-label="Open full menu"
             @click="appStore.setSidebar(true)"
           >

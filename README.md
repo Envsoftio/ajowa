@@ -231,3 +231,7 @@ npx supabase db advisors --db-url "$DATABASE_URL" --type all --level warn --fail
 - Runtime configuration is validated on Nitro startup.
 - Theme preference is cookie-backed, not stored in `localStorage`.
 - CI must pass install, lint, type-check, and production build before merge.
+
+local backup
+
+npm run backup:storage && npm run backup:db       

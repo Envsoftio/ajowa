@@ -13,7 +13,6 @@ definePageMeta({
 
 const api = useApi()
 const route = useRoute()
-const router = useRouter()
 const toast = useToast()
 const cancelDialogVisible = ref(false)
 const cancelReason = ref('')
@@ -21,8 +20,8 @@ const saving = ref(false)
 
 const bookingId = computed(() => String(route.params.id))
 
-const { data, pending, refresh } = useResidentAsyncData(`my-amenity-booking-${bookingId.value}`, () =>
-  api<{ ok: true; data: AmenityBookingDetail }>(`/api/my/amenity-bookings/${bookingId.value}`),
+const { data, pending, error, refreshing, refreshFailed, refresh } = useResidentAsyncData(`my-amenity-booking-${bookingId.value}`, () =>
+  api<{ ok: true; data: AmenityBookingDetail }>(`/api/my/amenity-bookings/${bookingId.value}`, { showErrorToast: false }),
 )
 
 const booking = computed(() => data.value?.data ?? null)
@@ -57,9 +56,12 @@ const cancelBooking = async () => {
 
 <template>
   <div class="landing-page">
-    <AppState v-if="pending" variant="loading" title="Loading booking" message="Fetching booking details." />
+    <ResidentListBack to="/my/amenity-bookings" label="My bookings" />
+    <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+    <AppSkeletonState v-if="pending" label="Loading the booking" />
+    <ResidentLoadError v-else-if="error" title="Couldn’t load the booking" @retry="refresh" />
     <template v-else-if="booking">
-      <section class="list-page surface-card">
+      <section class="list-page surface-card booking-info">
         <header class="list-page__header">
           <div>
             <h1>{{ booking.bookingNumber }}</h1>
@@ -67,8 +69,6 @@ const cancelBooking = async () => {
           </div>
           <div class="list-page__exports">
             <Tag :severity="amenityBookingStatusSeverity(booking.status)" :value="amenityBookingStatusLabels[booking.status]" rounded />
-            <Button v-if="canCancel" label="Cancel" icon="pi pi-times" severity="danger" outlined @click="cancelDialogVisible = true" />
-            <Button label="Back" icon="pi pi-arrow-left" severity="secondary" outlined @click="router.push('/my/amenity-bookings')" />
           </div>
         </header>
 
@@ -98,14 +98,22 @@ const cancelBooking = async () => {
             <dd>{{ booking.decisionReason || '-' }}</dd>
           </div>
         </dl>
+        <Button
+          v-if="canCancel"
+          label="Cancel booking"
+          icon="pi pi-times"
+          severity="danger"
+          outlined
+          @click="cancelDialogVisible = true"
+        />
       </section>
 
       <section class="surface-card booking-timeline">
         <header>
-          <p class="eyebrow">Timeline</p>
           <h2>Status history</h2>
         </header>
-        <div class="booking-event-list">
+        <p v-if="!booking.events.length">No status updates yet.</p>
+        <div v-else class="booking-event-list">
           <article v-for="event in booking.events" :key="event.id" class="booking-event">
             <i class="pi pi-circle-fill" aria-hidden="true" />
             <div>
@@ -181,5 +189,54 @@ const cancelBooking = async () => {
   color: var(--primary-color);
   font-size: 0.65rem;
   margin-top: 0.35rem;
+}
+@media (max-width: 768px) {
+  .booking-info .list-page__header {
+    gap: 0.5rem;
+  }
+
+  .booking-info .list-page__header h1 {
+    font-size: 1.0625rem;
+    overflow-wrap: anywhere;
+  }
+
+  .booking-info .list-page__exports {
+    display: flex;
+    width: auto;
+    justify-content: start;
+  }
+
+  .booking-detail-grid {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-inline: 1rem;
+  }
+
+  .booking-detail-grid div {
+    padding: 0.75rem 0;
+    border: 0;
+    background: none;
+    border-radius: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .booking-detail-grid div + div {
+    border-top: 1px solid var(--color-border);
+  }
+
+  .booking-detail-grid dt {
+    color: var(--color-muted);
+    font-size: 0.8125rem;
+    margin-bottom: 0.2rem;
+  }
+
+  .booking-detail-grid dd {
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    font-weight: 600;
+  }
 }
 </style>

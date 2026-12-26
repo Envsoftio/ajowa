@@ -74,13 +74,13 @@ const form = reactive({
   rulesAccepted: false,
 })
 
-const { data: optionsData } = useResidentAsyncData(
+const { data: optionsData, pending, error, refreshing, refreshFailed, refresh } = useResidentAsyncData(
   'my-amenity-booking-options',
   () =>
     api<{
       ok: true
       data: { amenities: AmenitySummary[]; flats: FlatOption[] }
-    }>('/api/my/amenities'),
+    }>('/api/my/amenities', { showErrorToast: false }),
 )
 
 const amenities = computed(() => optionsData.value?.data.amenities ?? [])
@@ -106,14 +106,19 @@ watch(
 const {
   data: availabilityData,
   pending: availabilityPending,
+  refreshing: availabilityRefreshing,
+  error: availabilityError,
+  refreshFailed: availabilityStale,
   refresh: refreshAvailability,
 } = useResidentAsyncData(
   'my-amenity-availability',
-  async (): Promise<{ ok: true; data: AmenityAvailability } | null> => {
+  async (signal): Promise<{ ok: true; data: AmenityAvailability } | null> => {
     if (!form.amenityId || !form.date) return null
     return api<{ ok: true; data: AmenityAvailability }>(
       `/api/my/amenities/${form.amenityId}/availability`,
       {
+        signal,
+        showErrorToast: false,
         query: { date: form.date },
       },
     )
@@ -126,15 +131,20 @@ const availability = computed(() => availabilityData.value?.data ?? null)
 const {
   data: endAvailabilityData,
   pending: endAvailabilityPending,
+  refreshing: endAvailabilityRefreshing,
+  error: endAvailabilityError,
+  refreshFailed: endAvailabilityStale,
   refresh: refreshEndAvailability,
 } = useResidentAsyncData(
     'my-amenity-end-availability',
-    async (): Promise<{ ok: true; data: AmenityAvailability } | null> => {
+    async (signal): Promise<{ ok: true; data: AmenityAvailability } | null> => {
       if (!form.amenityId || !form.endDate || form.endDate === form.date)
         return null
       return api<{ ok: true; data: AmenityAvailability }>(
         `/api/my/amenities/${form.amenityId}/availability`,
         {
+          signal,
+          showErrorToast: false,
           query: { date: form.endDate },
         },
       )
@@ -156,6 +166,14 @@ const availabilityWindows = computed(() => {
       ) === index,
   )
 })
+
+const checkingSlots = computed(() =>
+  availabilityPending.value || endAvailabilityPending.value ||
+  availabilityRefreshing.value || endAvailabilityRefreshing.value,
+)
+const slotsUnavailable = computed(() => Boolean(
+  availabilityError.value || endAvailabilityError.value || availabilityStale.value || endAvailabilityStale.value,
+))
 
 const refreshAllAvailability = async () => {
   await Promise.all([refreshAvailability(), refreshEndAvailability()])
@@ -393,12 +411,16 @@ const endTimeOptions = computed<TimeOption[]>(() => {
 
 const startTimePlaceholder = computed(() => {
   if (!form.date) return 'Select date first'
+  if (checkingSlots.value) return 'Checking availability…'
+  if (slotsUnavailable.value) return 'Availability unavailable'
   if (!startTimeOptions.value.length) return 'No slots available'
   return 'Select start time'
 })
 
 const endTimePlaceholder = computed(() => {
   if (!form.endDate) return 'Select end date first'
+  if (checkingSlots.value) return 'Checking availability…'
+  if (slotsUnavailable.value) return 'Availability unavailable'
   if (!form.startTime) return 'Select start first'
   if (!endTimeOptions.value.length) return 'No end slots available'
   return 'Select end time'
@@ -617,7 +639,7 @@ watch(
 )
 
 const submit = async () => {
-  if (saving.value) {
+  if (saving.value || checkingSlots.value || slotsUnavailable.value) {
     return
   }
 
@@ -664,7 +686,10 @@ const submit = async () => {
 <template>
   <div class="landing-page">
     <section class="hero-panel">
-      <Tag severity="info" value="Amenity Booking" rounded />
+      <NuxtLink to="/my/amenity-bookings" class="resident-back-link">
+        <i class="pi pi-arrow-left" aria-hidden="true" />
+        My bookings
+      </NuxtLink>
       <h1>Request an amenity booking</h1>
       <p>
         Select a flat, amenity, date, and time. The request goes to admins for
@@ -692,7 +717,10 @@ const submit = async () => {
       </div>
     </section>
 
+    <AppSkeletonState v-else-if="pending" label="Loading booking options" />
+    <ResidentLoadError v-else-if="error" title="Couldn’t load booking options" @retry="refresh" />
     <section v-else class="surface-card">
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
       <div class="admin-form-grid">
         <label>
           <span>Flat <span class="required-marker">*</span></span>
@@ -751,7 +779,7 @@ const submit = async () => {
             option-label="label"
             option-value="value"
             :placeholder="startTimePlaceholder"
-            :disabled="!startTimeOptions.length"
+            :disabled="checkingSlots || slotsUnavailable || !startTimeOptions.length"
             fluid
             :invalid="Boolean(fieldError('startTime'))"
           />
@@ -788,7 +816,7 @@ const submit = async () => {
             option-value="value"
             :placeholder="endTimePlaceholder"
             :disabled="
-              !form.endDate || !form.startTime || !endTimeOptions.length
+              checkingSlots || slotsUnavailable || !form.endDate || !form.startTime || !endTimeOptions.length
             "
             fluid
             :invalid="Boolean(fieldError('endTime'))"
@@ -875,12 +903,8 @@ const submit = async () => {
           />
         </header>
 
-        <AppState
-          v-if="availabilityPending || endAvailabilityPending"
-          variant="loading"
-          title="Checking availability"
-          message="Loading approved bookings and blackouts."
-        />
+        <AppSkeletonState v-if="checkingSlots" label="Checking availability" :lines="1" />
+        <ResidentLoadError v-else-if="slotsUnavailable" title="Couldn’t check availability" @retry="refreshAllAvailability" />
         <template v-else>
           <Message
             v-if="
@@ -941,6 +965,7 @@ const submit = async () => {
         <Button
           label="Submit request"
           icon="pi pi-send"
+          :disabled="checkingSlots || slotsUnavailable"
           :loading="saving"
           @click="submit"
         />

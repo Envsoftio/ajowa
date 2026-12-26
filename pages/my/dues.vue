@@ -54,6 +54,7 @@ type EasebuzzCheckoutConstructor = new (
 ) => EasebuzzCheckoutInstance
 type DgAdvanceSummaryResponse = {
   ok: true
+  unavailable?: boolean
   data: {
     items: Array<{
       flatId: string
@@ -66,12 +67,14 @@ type DgAdvanceSummaryResponse = {
 }
 type SummaryCardKey = 'balance' | 'total' | 'advance' | 'flats'
 
-const api = useApi()
+const paymentApi = useApi()
+// The dashboard combines these reads into one inline retry instead of stacking toasts.
+const api = <T,>(path: string) => paymentApi<T>(path, { showErrorToast: false })
 const authStore = useAuthStore()
 const toast = useToast()
 const route = useRoute()
 const openingStatistics = ref(false)
-const isStandaloneHome = ref(false)
+const isStandaloneHome = ref<boolean | null>(null)
 
 const updateStandaloneHome = () => {
   if (!import.meta.client) return
@@ -99,12 +102,12 @@ const homeFlatLabel = computed(() => {
   const first = `${flats[0]?.blockName} ${flats[0]?.flatNumber}`
   return flats.length === 1 ? first : `${first} +${flats.length - 1} more`
 })
-const formatMoney = (value: number) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(value)
+const moneyFormatter = new Intl.NumberFormat('en-IN', {
+  style: 'currency',
+  currency: 'INR',
+  maximumFractionDigits: 0,
+})
+const formatMoney = (value: number) => moneyFormatter.format(value)
 
 const formatDate = (value: string | null | undefined) =>
   value
@@ -115,36 +118,64 @@ const formatDate = (value: string | null | undefined) =>
 
 const {
   data: duesData,
+  error: duesError,
+  refreshFailed: duesStale,
+  refreshing: duesRefreshing,
   pending,
   refresh: refreshDues,
 } = useResidentAsyncData('my-dues', () => api<DuesResponse>('/api/my/dues'))
-const { data: paymentAvailabilityData } = useResidentAsyncData(
+const {
+  data: paymentAvailabilityData,
+  pending: availabilityPending,
+  refreshing: availabilityRefreshing,
+  error: availabilityError,
+  refreshFailed: availabilityStale,
+  refresh: refreshAvailability,
+} = useResidentAsyncData(
   'online-payment-availability',
   () => api<PaymentAvailabilityResponse>('/api/payments/online/availability'),
 )
-const { data: activePaymentsData, refresh: refreshActivePayments } =
-  useResidentAsyncData('my-active-online-payments', () =>
-    api<ActiveOnlinePaymentsResponse>('/api/payments/online/active'),
-  )
+const {
+  data: activePaymentsData,
+  pending: paymentsPending,
+  refreshing: paymentsRefreshing,
+  error: paymentsError,
+  refreshFailed: paymentsStale,
+  refresh: refreshActivePayments,
+} = useResidentAsyncData('my-active-online-payments', () =>
+  api<ActiveOnlinePaymentsResponse>('/api/payments/online/active'),
+)
 const activePayments = computed(() => activePaymentsData.value?.data ?? [])
 const activePaymentByFlat = computed(
   () =>
     new Map(activePayments.value.map((payment) => [payment.flatId, payment])),
 )
-const { data: dgAdvanceData, refresh: refreshDgAdvances } =
-  useResidentAsyncData('my-dg-advances', () =>
-    api<DgAdvanceSummaryResponse>('/api/my/dg-advances').catch(() => ({
-      ok: true as const,
-      data: {
-        items: [],
-        totalAvailable: 0,
-      },
-    })),
-  )
+const {
+  data: dgAdvanceData,
+  pending: advancePending,
+  refreshing: advanceRefreshing,
+  refresh: refreshDgAdvances,
+} = useResidentAsyncData('my-dg-advances', () =>
+  api<DgAdvanceSummaryResponse>('/api/my/dg-advances').catch(() => ({
+    ok: true as const,
+    unavailable: true,
+    data: {
+      items: [],
+      totalAvailable: 0,
+    },
+  })),
+)
 
+const updatingBills = computed(() =>
+  duesRefreshing.value || paymentsRefreshing.value || availabilityRefreshing.value,
+)
+const refreshing = computed(() => updatingBills.value || advanceRefreshing.value)
+const checkingPayments = computed(() => availabilityPending.value || paymentsPending.value)
+const paymentStateUnavailable = computed(() =>
+  Boolean(paymentsError.value || availabilityError.value || paymentsStale.value || availabilityStale.value),
+)
 const refresh = async () => {
-  void refreshDgAdvances().catch(() => undefined)
-  await Promise.all([refreshDues(), refreshActivePayments()])
+  await Promise.all([refreshDues(), refreshActivePayments(), refreshAvailability(), refreshDgAdvances()])
 }
 
 const dues = computed(() => duesData.value?.data ?? [])
@@ -236,6 +267,9 @@ const advanceStatusDetail = (due: MaintenanceDue) => {
 }
 
 const canPayDue = (due: MaintenanceDue) =>
+  !duesStale.value &&
+  !checkingPayments.value &&
+  !paymentStateUnavailable.value &&
   Boolean(paymentAvailabilityData.value?.data.enabled) &&
   !activePaymentByFlat.value.has(due.flatId) &&
   Boolean(due.canPayNow) &&
@@ -243,6 +277,8 @@ const canPayDue = (due: MaintenanceDue) =>
   hasActionableBalance(due)
 
 const getPayTitle = (due: MaintenanceDue) => {
+  if (checkingPayments.value) return 'Checking payment availability…'
+  if (duesStale.value || paymentStateUnavailable.value) return 'Refresh bills to check payment availability.'
   if (activePaymentByFlat.value.has(due.flatId))
     return 'An online payment for this flat is being verified. Do not pay again.'
   if (due.isCamAdvanceCovered)
@@ -265,9 +301,16 @@ const reviewPayment = (due: MaintenanceDue) => {
   paymentReviewVisible.value = true
 }
 
+const reviewedBill = computed(() => {
+  const reviewed = paymentReviewDue.value
+  if (!reviewed) return null
+  const current = dues.value.find(row => row.id === reviewed.id)
+  return current && current.balanceAmount === reviewed.balanceAmount && canPayDue(current) ? current : null
+})
+
 const continueToPayment = () => {
-  const due = paymentReviewDue.value
-  if (!due) return
+  const due = reviewedBill.value
+  if (!due || updatingBills.value) return
   paymentReviewVisible.value = false
   void payDue(due)
 }
@@ -312,7 +355,7 @@ const loadEasebuzzCheckout = () => {
 }
 
 const showPaymentStatus = async (paymentId: string) => {
-  const response = await api<OnlinePaymentStatusResponse>(
+  const response = await paymentApi<OnlinePaymentStatusResponse>(
     `/api/payments/${paymentId}/status`,
   )
   const status = response.data
@@ -349,7 +392,7 @@ const showPaymentStatus = async (paymentId: string) => {
 
 const verifyOnlinePayment = async (paymentId: string) => {
   try {
-    await api<OnlinePaymentStatusResponse>('/api/payments/online/verify', {
+    await paymentApi<OnlinePaymentStatusResponse>('/api/payments/online/verify', {
       method: 'POST',
       body: { paymentId },
       showErrorToast: false,
@@ -368,7 +411,7 @@ const payDue = async (due: MaintenanceDue) => {
   try {
     // A failed script load must not leave a durable gateway attempt behind.
     const EasebuzzCheckout = await loadEasebuzzCheckout()
-    const response = await api<OnlinePaymentInitiateResponse>(
+    const response = await paymentApi<OnlinePaymentInitiateResponse>(
       '/api/payments/online/initiate',
       {
         method: 'POST',
@@ -439,7 +482,9 @@ onMounted(() => {
 let activePaymentTimer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
   activePaymentTimer = setInterval(() => {
-    if (activePayments.value.length > 0) void refresh().catch(() => undefined)
+    if (activePayments.value.length && !refreshing.value && !document.hidden) {
+      void refresh().catch(() => undefined)
+    }
   }, 15000)
 })
 onUnmounted(() => {
@@ -530,7 +575,9 @@ const selectHomeBillTab = (tab: HomeBillTab, scroll = false) => {
   if (scroll) {
     nextTick(() =>
       billsSection.value?.scrollIntoView({
-        behavior: 'smooth',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'auto'
+          : 'smooth',
         block: 'start',
       }),
     )
@@ -629,45 +676,59 @@ const openBreakdown = (due: MaintenanceDue) => {
   >
     <template v-if="isStandaloneHome">
       <header class="resident-home__welcome">
-        <p class="resident-home__welcome-label">{{ homeFlatLabel }}</p>
         <h1>Hello, {{ residentFirstName }}</h1>
-        <p>Here's what's happening at home.</p>
+        <p class="resident-home__welcome-label">
+          <i class="pi pi-building" aria-hidden="true" />
+          {{ homeFlatLabel }}
+        </p>
       </header>
 
       <section
+        v-if="!duesError"
         class="resident-home__balance"
+        :aria-busy="pending"
         aria-labelledby="home-balance-title"
       >
-        <div class="resident-home__balance-top">
+        <div class="resident-home__balance-heading">
           <span id="home-balance-title">Current balance</span>
-          <i class="pi pi-wallet" aria-hidden="true" />
+          <button
+            v-if="!pending && nextPayableDue"
+            type="button"
+            class="resident-home__jump"
+            @click="selectHomeBillTab('open', true)"
+          >
+            Open bills
+            <i class="pi pi-arrow-down" aria-hidden="true" />
+          </button>
         </div>
-        <Skeleton v-if="pending" width="11rem" height="2.5rem" />
+        <Skeleton v-if="pending" width="9rem" height="2.375rem" />
         <strong v-else class="resident-home__balance-amount">{{
           formatMoney(summary.totalBalance)
         }}</strong>
-        <p v-if="!pending">
+        <Skeleton v-if="pending" width="65%" height="1rem" />
+        <p v-else>
           {{
             summary.overdueCount > 0
-              ? `${summary.overdueCount} overdue ${summary.overdueCount === 1 ? 'bill' : 'bills'} need attention`
+              ? `${summary.overdueCount} overdue ${summary.overdueCount === 1 ? 'bill needs' : 'bills need'} attention`
               : summary.totalBalance > 0
                 ? 'Review your open bills below'
                 : 'Your account is up to date'
           }}
         </p>
         <div
-          v-if="!pending && dues.length"
+          v-if="pending || dues.length"
           class="resident-home__balance-actions"
         >
+          <Skeleton v-if="pending || (openDues.length && checkingPayments)" height="2.75rem" />
           <button
-            v-if="nextPayableDue"
+            v-else-if="nextPayableDue"
             type="button"
             class="resident-home__balance-button resident-home__balance-button--primary"
             :disabled="Boolean(payingDueId)"
             @click="reviewPayment(nextPayableDue)"
           >
-            Pay next bill · {{ formatMoney(nextPayableDue.balanceAmount) }}
             <i class="pi pi-credit-card" aria-hidden="true" />
+            Pay next bill · {{ formatMoney(nextPayableDue.balanceAmount) }}
           </button>
           <button
             v-else
@@ -680,25 +741,20 @@ const openBreakdown = (due: MaintenanceDue) => {
             {{ openDues.length ? 'View open bills' : 'View bill history' }}
             <i class="pi pi-arrow-right" aria-hidden="true" />
           </button>
-          <button
-            v-if="nextPayableDue && openDues.length"
-            type="button"
-            class="resident-home__balance-button resident-home__balance-button--secondary"
-            @click="selectHomeBillTab('open', true)"
-          >
-            Open bills
-          </button>
         </div>
       </section>
 
-      <section class="resident-home__mini-summary" aria-label="Account summary">
+      <section v-if="!duesError" class="resident-home__mini-summary" aria-label="Account summary">
         <div>
-          <span>DG advance</span
-          ><strong>{{ formatMoney(dgAdvanceSummary.totalAvailable) }}</strong>
+          <span>DG advance</span>
+          <Skeleton v-if="advancePending" width="70%" height="1.125rem" />
+          <strong v-else-if="dgAdvanceData?.unavailable" aria-label="Credit unavailable">—</strong>
+          <strong v-else>{{ formatMoney(dgAdvanceSummary.totalAvailable) }}</strong>
         </div>
         <div>
-          <span>Total billed</span
-          ><strong>{{ formatMoney(summary.totalDue) }}</strong>
+          <span>Total billed</span>
+          <Skeleton v-if="pending" width="70%" height="1.125rem" />
+          <strong v-else>{{ formatMoney(summary.totalDue) }}</strong>
         </div>
         <div>
           <span>Linked flats</span
@@ -707,7 +763,21 @@ const openBreakdown = (due: MaintenanceDue) => {
       </section>
     </template>
 
-    <div v-if="!isStandaloneHome" class="surface-grid resident-summary-grid">
+    <AppRefreshWarning v-if="duesStale" :refreshing="refreshing" @retry="refresh" />
+    <AppRefreshWarning
+      v-else-if="!duesError && !pending && paymentStateUnavailable && openDues.length"
+      message="Payment status unavailable. Refresh bills before paying."
+      :refreshing="refreshing"
+      @retry="refresh"
+    />
+    <AppRefreshWarning
+      v-else-if="!duesError && !pending && dgAdvanceData?.unavailable"
+      message="Couldn’t load your DG advance."
+      :refreshing="refreshing"
+      @retry="refresh"
+    />
+    <AppSkeletonState v-if="isStandaloneHome === false && pending" label="Loading balances" />
+    <div v-else-if="isStandaloneHome === false && !duesError" class="surface-grid resident-summary-grid">
       <section class="surface-card resident-summary-card">
         <div class="resident-summary-card__topline">
           <p class="eyebrow">Current balance</p>
@@ -747,7 +817,8 @@ const openBreakdown = (due: MaintenanceDue) => {
             <i class="pi pi-info-circle" aria-hidden="true" />
           </button>
         </div>
-        <h3>{{ formatMoney(dgAdvanceSummary.totalAvailable) }}</h3>
+        <Skeleton v-if="advancePending" height="1.5rem" />
+        <h3 v-else>{{ dgAdvanceData?.unavailable ? 'Unavailable' : formatMoney(dgAdvanceSummary.totalAvailable) }}</h3>
         <p
           :id="summaryHelpIds.advance"
           class="resident-summary-card__help-text"
@@ -810,7 +881,12 @@ const openBreakdown = (due: MaintenanceDue) => {
       </section>
     </div>
 
-    <section class="surface-card resident-service-statistics-link">
+    <NuxtLink v-if="isStandaloneHome" to="/my/service-request-statistics" class="resident-home__statistics">
+      <i class="pi pi-chart-bar" aria-hidden="true" />
+      Service request statistics
+      <i class="pi pi-chevron-right" aria-hidden="true" />
+    </NuxtLink>
+    <section v-else-if="isStandaloneHome === false" class="surface-card resident-service-statistics-link">
       <div class="resident-service-statistics-link__icon" aria-hidden="true">
         <i class="pi pi-chart-bar" />
       </div>
@@ -850,6 +926,9 @@ const openBreakdown = (due: MaintenanceDue) => {
         <div class="list-page__exports">
           <Button
             class="resident-dues-panel__refresh"
+            aria-label="Refresh bills"
+            :disabled="pending"
+            :loading="refreshing"
             label="Refresh"
             icon="pi pi-refresh"
             severity="secondary"
@@ -879,6 +958,7 @@ const openBreakdown = (due: MaintenanceDue) => {
       <div
         v-if="isStandaloneHome && !pending && dues.length"
         class="resident-home__bill-tabs"
+        :class="{ 'is-history': homeBillTab === 'history' }"
         role="group"
         aria-label="Bill status"
       >
@@ -900,7 +980,12 @@ const openBreakdown = (due: MaintenanceDue) => {
         </button>
       </div>
 
-      <AppSkeletonState v-if="pending" />
+      <template v-if="pending || isStandaloneHome === null">
+        <Skeleton v-if="isStandaloneHome" height="3.25rem" />
+        <AppSkeletonState variant="bill" label="Loading bills" />
+        <AppSkeletonState v-if="isStandaloneHome" variant="bill" aria-hidden="true" />
+      </template>
+      <ResidentLoadError v-else-if="duesError" title="Couldn’t load bills" @retry="refresh" />
       <AppState
         v-else-if="dues.length === 0"
         variant="empty"
@@ -929,13 +1014,16 @@ const openBreakdown = (due: MaintenanceDue) => {
               <h2>{{ group.label }}</h2>
               <p>
                 {{ group.relationshipType }} · {{ group.openCount }} open dues ·
-                {{ formatMoney(group.availableDgAdvance) }} DG advance available
+                <template v-if="!advancePending && !dgAdvanceData?.unavailable">
+                  {{ formatMoney(group.availableDgAdvance) }} DG advance available
+                </template>
               </p>
             </div>
             <strong>{{ formatMoney(group.totalBalance) }}</strong>
           </header>
 
           <AppDataTable
+            :export-only="isStandaloneHome === true"
             :value="group.rows"
             responsive-layout="scroll"
             class="list-page__table"
@@ -1094,8 +1182,9 @@ const openBreakdown = (due: MaintenanceDue) => {
                 </div>
 
                 <div class="mobile-bill__actions">
+                  <Skeleton v-if="isOpenDue(row) && checkingPayments" height="2.75rem" />
                   <Button
-                    v-if="isOpenDue(row) && canPayDue(row)"
+                    v-else-if="isOpenDue(row) && canPayDue(row)"
                     label="Pay"
                     icon="pi pi-credit-card"
                     :disabled="Boolean(payingDueId)"
@@ -1119,69 +1208,68 @@ const openBreakdown = (due: MaintenanceDue) => {
                     @click="toggleDueExpanded(row.id)"
                   >
                     {{ isDueExpanded(row.id) ? 'Less' : 'Details' }}
-                    <i
-                      :class="
-                        isDueExpanded(row.id)
-                          ? 'pi pi-chevron-up'
-                          : 'pi pi-chevron-down'
-                      "
-                      aria-hidden="true"
-                    />
+                    <i class="pi pi-chevron-down" aria-hidden="true" />
                   </button>
                 </div>
 
-                <div
-                  v-show="isDueExpanded(row.id)"
-                  :id="dueDetailsId(row)"
-                  class="mobile-bill__details"
-                >
-                  <div class="mobile-bill__facts">
-                    <div>
-                      <span>Base</span
-                      ><strong>{{ formatMoney(row.baseAmount) }}</strong>
-                    </div>
-                    <div>
-                      <span>Late fee</span
-                      ><strong>{{ formatMoney(row.lateFeeAmount) }}</strong>
-                    </div>
-                    <div>
-                      <span>Paid</span
-                      ><strong>{{ formatMoney(row.paidAmount) }}</strong>
-                    </div>
-                    <div>
-                      <span>Total billed</span
-                      ><strong>{{ formatMoney(row.totalAmount) }}</strong>
+                <Transition name="bill-disclosure">
+                  <div
+                    v-if="isDueExpanded(row.id)"
+                    :id="dueDetailsId(row)"
+                    class="mobile-bill__reveal"
+                  >
+                    <div class="mobile-bill__details">
+                      <div class="mobile-bill__content">
+                        <div class="mobile-bill__facts">
+                          <div>
+                            <span>Base</span
+                            ><strong>{{ formatMoney(row.baseAmount) }}</strong>
+                          </div>
+                          <div>
+                            <span>Late fee</span
+                            ><strong>{{ formatMoney(row.lateFeeAmount) }}</strong>
+                          </div>
+                          <div>
+                            <span>Paid</span
+                            ><strong>{{ formatMoney(row.paidAmount) }}</strong>
+                          </div>
+                          <div>
+                            <span>Total billed</span
+                            ><strong>{{ formatMoney(row.totalAmount) }}</strong>
+                          </div>
+                        </div>
+                        <p v-if="dueSourceLabel(row)">{{ dueSourceLabel(row) }}</p>
+                        <p
+                          v-if="
+                            row.penaltyFreeUntilDate &&
+                            row.penaltyFreeUntilDate > row.dueDate
+                          "
+                        >
+                          No late fee through
+                          {{ formatDate(row.penaltyFreeUntilDate) }}.
+                        </p>
+                        <p v-if="hasCamAdvanceAdjustment(row)">
+                          {{ formatMoney(camAdvanceAdjustmentAmount(row)) }} CAM
+                          advance deducted.
+                        </p>
+                        <p v-if="advanceStatusKind(row) !== 'not-cam'">
+                          <strong>{{ advanceStatusLabel(row) }}:</strong>
+                          {{ advanceStatusDetail(row) }}
+                        </p>
+                        <p v-if="isOpenDue(row) && !canPayDue(row)">
+                          {{ getPayTitle(row) }}
+                        </p>
+                        <Button
+                          label="View charge breakdown"
+                          icon="pi pi-list"
+                          severity="secondary"
+                          text
+                          @click="openBreakdown(row)"
+                        />
+                      </div>
                     </div>
                   </div>
-                  <p v-if="dueSourceLabel(row)">{{ dueSourceLabel(row) }}</p>
-                  <p
-                    v-if="
-                      row.penaltyFreeUntilDate &&
-                      row.penaltyFreeUntilDate > row.dueDate
-                    "
-                  >
-                    No late fee through
-                    {{ formatDate(row.penaltyFreeUntilDate) }}.
-                  </p>
-                  <p v-if="hasCamAdvanceAdjustment(row)">
-                    {{ formatMoney(camAdvanceAdjustmentAmount(row)) }} CAM
-                    advance deducted.
-                  </p>
-                  <p v-if="advanceStatusKind(row) !== 'not-cam'">
-                    <strong>{{ advanceStatusLabel(row) }}:</strong>
-                    {{ advanceStatusDetail(row) }}
-                  </p>
-                  <p v-if="isOpenDue(row) && !canPayDue(row)">
-                    {{ getPayTitle(row) }}
-                  </p>
-                  <Button
-                    label="View charge breakdown"
-                    icon="pi pi-list"
-                    severity="secondary"
-                    text
-                    @click="openBreakdown(row)"
-                  />
-                </div>
+                </Transition>
               </template>
               <template v-else>
                 <div class="list-card__header resident-due-card__header">
@@ -1321,7 +1409,7 @@ const openBreakdown = (due: MaintenanceDue) => {
             alt="Payment gateway charges for debit cards, UPI, credit cards, netbanking, wallets, international cards, and eNACH"
             width="1280"
             height="1222"
-          />
+          >
         </div>
         <a
           href="/images/payment-gateway-charges.jpeg"
@@ -1330,6 +1418,9 @@ const openBreakdown = (due: MaintenanceDue) => {
         >
           Open full-size charges image
         </a>
+        <Message v-if="!updatingBills && !reviewedBill" severity="warn" :closable="false">
+          Payment details changed or are unavailable. Close this window and review your bills.
+        </Message>
         <div class="resident-payment-review__actions">
           <Button
             label="Cancel"
@@ -1341,6 +1432,8 @@ const openBreakdown = (due: MaintenanceDue) => {
             label="Continue to payment"
             icon="pi pi-arrow-right"
             icon-pos="right"
+            :disabled="!reviewedBill || updatingBills"
+            :loading="updatingBills"
             @click="continueToPayment"
           />
         </div>
@@ -1352,7 +1445,7 @@ const openBreakdown = (due: MaintenanceDue) => {
       header="Charge breakdown"
       modal
       class="p-dialog-custom"
-      :style="{ width: '520px' }"
+      :style="{ width: 'min(94vw, 520px)' }"
     >
       <div v-if="selectedDue" class="admin-form-layout">
         <div>
@@ -1406,113 +1499,126 @@ const openBreakdown = (due: MaintenanceDue) => {
 </template>
 
 <style scoped>
-.resident-home--standalone {
-  gap: 1.15rem;
-  padding: 0.25rem 0.1rem 1.25rem;
+.app-shell--resident .resident-home--standalone {
+  gap: 0.875rem;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
 }
 
 .resident-home__welcome {
-  padding: 0.3rem 0.15rem 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .resident-home__welcome-label {
-  margin: 0 0 0.35rem;
-  color: var(--color-brand);
-  font-size: 0.76rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: var(--resident-secondary);
+  font-weight: 500;
 }
 
 .resident-home__welcome h1 {
   margin: 0;
-  font-size: clamp(1.55rem, 7vw, 2rem);
-  line-height: 1.12;
-  letter-spacing: -0.04em;
-}
-
-.resident-home__welcome > p:last-child {
-  margin: 0.35rem 0 0;
-  color: var(--color-muted);
-  font-size: 0.9rem;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  letter-spacing: -0.035em;
 }
 
 .resident-home__balance {
   display: grid;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 0.4rem;
   min-width: 0;
-  padding: 1.25rem;
-  border-radius: 1.4rem;
-  background: linear-gradient(140deg, #123a8d, #0645c3 58%, #3674e7);
-  box-shadow: 0 12px 28px rgba(6, 69, 195, 0.18);
-  color: #fff;
+  padding: 0.5rem 1.125rem 1.125rem;
+  border-radius: 1.125rem 1.125rem 0 0;
+  background:
+    linear-gradient(95deg, #083797 2%, #063797ed 36%, #06379730 100%),
+    linear-gradient(0deg, #082868cd, transparent 80%),
+    #123a8d url('/images/landing-hero.jpg') center 38% / cover;
+  color: white;
 }
 
-.resident-home__balance-top {
+.resident-home__balance-heading {
   display: flex;
-  justify-content: space-between;
+  gap: 0.5rem;
   align-items: center;
-  gap: 1rem;
-  font-size: 0.85rem;
-  font-weight: 700;
+  justify-content: space-between;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 
-.resident-home__balance-top i {
-  display: grid;
-  width: 2.3rem;
-  height: 2.3rem;
-  place-items: center;
+.resident-home__jump {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.6rem;
+  border: 0;
   border-radius: 0.75rem;
-  background: rgba(255, 255, 255, 0.16);
-  font-size: 1.1rem;
+  background: #0b24558a;
+  color: white;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.resident-home__jump i {
+  font-size: 0.75rem;
+}
+
+.resident-home__balance :deep(.p-skeleton) {
+  background: #ffffff40;
 }
 
 .resident-home__balance-amount {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: clamp(2.2rem, 10vw, 3rem);
-  font-weight: 800;
-  letter-spacing: -0.055em;
+  font-size: 2.25rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
   line-height: 1.05;
 }
 
 .resident-home__balance p {
   margin: 0;
-  color: rgba(255, 255, 255, 0.84);
-  font-size: 0.82rem;
+  color: #eff6ff;
+  font-size: var(--resident-secondary);
+  line-height: 1.45;
 }
 
 .resident-home__balance-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
   margin-top: 0.55rem;
 }
 
 .resident-home__balance-button {
   display: inline-flex;
-  min-height: 2.65rem;
+  min-height: 2.75rem;
   align-items: center;
   justify-content: center;
-  gap: 0.6rem;
-  padding: 0.55rem 0.9rem;
+  gap: 0.5rem;
+  padding: 0.55rem;
   border: 1px solid rgba(255, 255, 255, 0.6);
   border-radius: 0.8rem;
   cursor: pointer;
   font: inherit;
-  font-size: 0.82rem;
-  font-weight: 800;
+  min-width: 0;
+  line-height: 1.4;
+  font-size: var(--resident-action);
+  font-weight: 600;
 }
 
 .resident-home__balance-button--primary {
+  flex: 1 1 auto;
   border-color: #fff;
   background: #fff;
   color: #123a8d;
-}
-
-.resident-home__balance-button--secondary {
-  background: transparent;
-  color: #fff;
 }
 
 .resident-home__balance-button:disabled {
@@ -1528,19 +1634,21 @@ const openBreakdown = (due: MaintenanceDue) => {
 .resident-home__mini-summary {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.35rem;
-  padding: 0.8rem 0.35rem;
-  border: 1px solid var(--color-border);
-  border-radius: 1.1rem;
+  text-align: center;
+  margin-top: -0.875rem;
+  padding: 1rem 0.25rem;
   background: var(--color-surface);
+  border-radius: 0 0 1.125rem 1.125rem;
+  box-shadow: 0 5px 14px #061d490a;
 }
 
 .resident-home__mini-summary > div {
   display: grid;
   align-content: start;
+  justify-items: center;
   gap: 0.35rem;
   min-width: 0;
-  padding: 0 0.5rem;
+  padding: 0 0.25rem;
 }
 
 .resident-home__mini-summary > div + div {
@@ -1549,87 +1657,108 @@ const openBreakdown = (due: MaintenanceDue) => {
 
 .resident-home__mini-summary span {
   color: var(--color-muted);
-  font-size: 0.68rem;
-  line-height: 1.2;
+  font-size: var(--resident-meta);
+  line-height: 1.35;
 }
 
 .resident-home__mini-summary strong {
   overflow-wrap: anywhere;
-  font-size: clamp(0.8rem, 3.5vw, 1rem);
+  font-size: 1rem;
   line-height: 1.2;
 }
 
-.resident-home--standalone .resident-service-statistics-link {
-  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
-  gap: 0.7rem;
-  padding: 0.95rem;
-  border: 1px solid var(--color-border);
-  border-radius: 1.1rem;
+.resident-home__statistics {
+  display: flex;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  align-items: center;
+  min-height: 3rem;
+  gap: 0.75rem;
+  padding: 0.5rem 0.875rem;
+  font-size: var(--resident-action);
+  font-weight: 600;
+  text-decoration: none;
   background: var(--color-surface);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
 }
 
-.resident-home--standalone .resident-service-statistics-link__icon {
-  width: 2.5rem;
-  height: 2.5rem;
+.resident-home__statistics:active {
+  background: var(--color-brand-soft);
 }
 
-.resident-home--standalone .resident-service-statistics-link__content h2 {
-  margin-top: 0.1rem;
-  font-size: 0.98rem;
-  line-height: 1.25;
+.resident-home__statistics i {
+  color: var(--color-brand);
 }
 
-.resident-home--standalone
-  .resident-service-statistics-link__content
-  p:last-child {
+.resident-home__statistics i:last-child {
+  margin-left: auto;
+  font-size: 0.75rem;
+}
+
+.resident-home--standalone .resident-dues-panel {
+  scroll-margin-top: 0.5rem;
+  align-content: start;
+}
+
+/* A shorter tab must not pull the switcher away from the user's finger. */
+.resident-home--standalone .resident-dues-panel:has(.resident-home__bill-tabs) {
+  min-height: calc(100dvh - 8rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+
+.resident-home--standalone .resident-dues-panel :deep(.app-data-table) {
+  order: 1;
+}
+
+.resident-home--standalone .resident-dues-panel :deep(.app-data-table__count) {
+  justify-content: flex-end;
+  font-size: 0.8rem;
+}
+
+.resident-home--standalone .resident-dues-panel .list-page__header p {
   display: none;
-}
-
-.resident-home--standalone .resident-service-statistics-link :deep(.p-button) {
-  grid-column: auto;
-  width: auto;
-  min-width: 2.5rem;
-  height: 2.5rem;
-  padding: 0;
-  border-radius: 0.8rem;
-  font-size: 0;
-}
-
-.resident-home--standalone
-  .resident-service-statistics-link
-  :deep(.p-button-label) {
-  display: none;
-}
-
-.resident-home--standalone
-  .resident-service-statistics-link
-  :deep(.p-button-icon) {
-  margin: 0;
-  font-size: 0.95rem;
 }
 
 .resident-home--standalone .resident-dues-panel > .list-page__header {
-  padding: 0.2rem 0.1rem;
+  padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
 }
 
 .resident-home--standalone .resident-dues-panel .list-page__header h2 {
-  font-size: 1.2rem;
+  margin: 0;
+  font-size: 1.25rem;
   letter-spacing: -0.025em;
 }
 
 .resident-home__bill-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.3rem;
-  padding: 0.3rem;
+  position: relative;
+  padding: 0.25rem;
   border-radius: 0.9rem;
   background: color-mix(in srgb, var(--color-brand) 7%, var(--color-surface));
 }
 
+.resident-home__bill-tabs::before {
+  content: '';
+  position: absolute;
+  inset: 0.25rem auto 0.25rem 0.25rem;
+  width: calc(50% - 0.25rem);
+  border-radius: 0.7rem;
+  background: var(--color-surface);
+  box-shadow: 0 2px 6px #0b173815;
+}
+
+.resident-home__bill-tabs.is-history::before {
+  transform: translateX(100%);
+}
+
 .resident-home__bill-tabs button {
+  min-width: 0;
+  flex-wrap: wrap;
+  position: relative;
   display: inline-flex;
   min-height: 2.75rem;
   align-items: center;
@@ -1642,13 +1771,11 @@ const openBreakdown = (due: MaintenanceDue) => {
   color: var(--color-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 0.86rem;
-  font-weight: 750;
+  font-size: var(--resident-action);
+  font-weight: 600;
 }
 
 .resident-home__bill-tabs button.is-active {
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
   color: var(--color-brand-strong);
 }
 
@@ -1660,7 +1787,7 @@ const openBreakdown = (due: MaintenanceDue) => {
   padding: 0 0.25rem;
   border-radius: 999px;
   background: color-mix(in srgb, var(--color-brand) 10%, var(--color-surface));
-  font-size: 0.7rem;
+  font-size: var(--resident-caption);
 }
 
 .resident-home__bill-tabs button:focus-visible,
@@ -1671,7 +1798,10 @@ const openBreakdown = (due: MaintenanceDue) => {
 
 .resident-home--standalone .resident-dues-panel .resident-due-card {
   --bill-accent: var(--color-brand);
-  border-radius: 1.1rem;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 0;
+  border-radius: 1rem;
   background: var(--color-surface);
 }
 
@@ -1683,24 +1813,20 @@ const openBreakdown = (due: MaintenanceDue) => {
   --bill-accent: #a45c08;
 }
 
-:global(.app-theme-dark) .resident-home--standalone .resident-due-card--cam {
+.app-theme-dark .resident-home--standalone .resident-dues-panel .resident-due-card--cam {
   --bill-accent: #5eead4;
 }
 
-:global(.app-theme-dark) .resident-home--standalone .resident-due-card--dg {
+.app-theme-dark .resident-home--standalone .resident-dues-panel .resident-due-card--dg {
   --bill-accent: #fbbf67;
-}
-
-.resident-home--standalone .resident-dues-panel .resident-due-card::before {
-  background: var(--bill-accent);
 }
 
 .mobile-bill__topline {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  padding-left: 0.25rem;
 }
 
 .mobile-bill__type {
@@ -1708,25 +1834,34 @@ const openBreakdown = (due: MaintenanceDue) => {
   min-width: 0;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.35rem 0.55rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bill-accent) 12%, var(--color-surface));
   color: var(--bill-accent);
-  font-size: 0.72rem;
-  font-weight: 800;
+  font-size: 0.875rem;
+  font-weight: 600;
   line-height: 1;
 }
 
-.mobile-bill__main {
+.mobile-bill__type i {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--bill-accent) 11%, var(--color-surface));
+}
+
+.mobile-bill__main {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
   gap: 0.6rem;
-  padding-left: 0.25rem;
 }
 
 .mobile-bill__identity {
+  flex: 1 1 11rem;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .mobile-bill__identity h3,
@@ -1735,15 +1870,15 @@ const openBreakdown = (due: MaintenanceDue) => {
 }
 
 .mobile-bill__identity h3 {
-  font-size: 0.98rem;
+  font-size: 1rem;
   line-height: 1.25;
 }
 
 .mobile-bill__identity p {
   margin-top: 0.25rem;
   color: var(--color-muted);
-  font-size: 0.73rem;
-  line-height: 1.35;
+  font-size: var(--resident-secondary);
+  line-height: 1.45;
 }
 
 .mobile-bill__amount {
@@ -1756,36 +1891,41 @@ const openBreakdown = (due: MaintenanceDue) => {
 
 .mobile-bill__amount span {
   color: var(--color-muted);
-  font-size: 0.67rem;
+  font-size: var(--resident-meta);
 }
 
 .mobile-bill__amount strong {
   overflow-wrap: anywhere;
   color: var(--bill-accent);
-  font-size: clamp(1rem, 4.3vw, 1.22rem);
+  font-size: 1.125rem;
   line-height: 1.15;
 }
 
 .mobile-bill__actions {
+  margin-top: 0.75rem;
   display: flex;
+  flex-wrap: wrap;
   gap: 0.45rem;
   padding-top: 0.15rem;
 }
 
+.mobile-bill__actions :deep(.p-skeleton),
 .mobile-bill__actions :deep(.p-button),
 .mobile-bill__details-toggle {
   display: inline-flex;
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 2.6rem;
+  flex: 1 0 4.5rem;
+  min-width: min-content;
+  max-width: 100%;
+  min-height: max(44px, 2.75rem);
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
   padding: 0.45rem 0.35rem;
   border-radius: 0.7rem;
-  font-size: 0.78rem;
-  font-weight: 700;
-  white-space: nowrap;
+  font-size: var(--resident-secondary);
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: normal;
 }
 
 .mobile-bill__details-toggle {
@@ -1801,13 +1941,51 @@ const openBreakdown = (due: MaintenanceDue) => {
   outline-offset: 2px;
 }
 
+.mobile-bill__details-toggle[aria-expanded='true'] i {
+  transform: rotate(180deg);
+}
+
+.mobile-bill__reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
 .mobile-bill__details {
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .resident-home__bill-tabs::before,
+  .mobile-bill__details-toggle i {
+    transition: transform 230ms var(--resident-ease);
+  }
+
+  .bill-disclosure-enter-active,
+  .bill-disclosure-leave-active {
+    transition: grid-template-rows 220ms var(--resident-ease), opacity 150ms;
+    overflow: hidden;
+  }
+
+  .bill-disclosure-leave-active {
+    transition-duration: 150ms;
+  }
+
+  .bill-disclosure-enter-from,
+  .bill-disclosure-leave-to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.mobile-bill__content {
+  margin-top: 0.75rem;
   display: grid;
   gap: 0.6rem;
   padding: 0.8rem 0.2rem 0.15rem;
   border-top: 1px solid var(--color-border);
   color: var(--color-muted);
-  font-size: 0.77rem;
+  font-size: var(--resident-secondary);
   line-height: 1.4;
 }
 
@@ -1832,13 +2010,13 @@ const openBreakdown = (due: MaintenanceDue) => {
 
 .mobile-bill__facts strong {
   color: var(--color-text);
-  font-size: 0.85rem;
+  font-size: var(--resident-action);
 }
 
 .mobile-bill__details :deep(.p-button) {
   justify-self: start;
   padding: 0.35rem 0;
-  font-size: 0.8rem;
+  font-size: var(--resident-secondary);
 }
 
 .resident-home__show-more {
@@ -1855,34 +2033,79 @@ const openBreakdown = (due: MaintenanceDue) => {
   color: var(--color-brand-strong);
   cursor: pointer;
   font: inherit;
-  font-size: 0.85rem;
-  font-weight: 800;
+  font-size: var(--resident-action);
+  font-weight: 600;
 }
 
 .resident-home__show-more span {
   color: var(--color-muted);
-  font-size: 0.73rem;
+  font-size: var(--resident-meta);
   font-weight: 500;
 }
 
-@media (max-width: 380px) {
-  .mobile-bill__main {
-    grid-template-columns: 1fr;
+@container resident (width < 22rem) {
+  .resident-home__balance {
+    padding: 0.5rem 0.875rem 0.875rem;
   }
 
-  .mobile-bill__amount {
-    text-align: left;
+  .resident-home__balance-amount {
+    font-size: 1.875rem;
   }
 
   .resident-home__mini-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.625rem;
+    padding: 0.875rem;
   }
 
-  .resident-home__mini-summary > div:last-child {
-    grid-column: 1 / -1;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--color-border);
-    border-left: 0;
+  .resident-home__mini-summary > div {
+    grid-template-columns: 1fr 1fr;
+    align-items: baseline;
+    justify-items: start;
+    text-align: left;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .resident-home__mini-summary > div + div {
+    border: 0;
+  }
+
+  .resident-home__mini-summary strong,
+  .resident-home__mini-summary :deep(.p-skeleton) {
+    justify-self: end;
+    text-align: right;
+  }
+
+  .mobile-bill__amount {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    max-width: none;
+    width: 100%;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+}
+
+@container resident (width < 16rem) {
+  .resident-home__balance-heading {
+    flex-direction: column;
+    align-items: start;
+  }
+
+  .resident-home__mini-summary > div,
+  .mobile-bill__facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .resident-home__mini-summary strong {
+    justify-self: start;
+  }
+
+  .resident-home__balance-button i,
+  .resident-home__statistics i:last-child {
+    display: none;
   }
 }
 
@@ -1896,7 +2119,7 @@ const openBreakdown = (due: MaintenanceDue) => {
 }
 
 .resident-payment-review__image {
-  max-height: min(55vh, 580px);
+  max-height: min(55dvh, 580px);
   overflow: auto;
   border: 1px solid var(--p-content-border-color);
   border-radius: 0.5rem;
@@ -1905,7 +2128,6 @@ const openBreakdown = (due: MaintenanceDue) => {
 .resident-payment-review__image img {
   display: block;
   width: 100%;
-  min-width: 640px;
   height: auto;
 }
 
@@ -1914,6 +2136,32 @@ const openBreakdown = (due: MaintenanceDue) => {
   justify-content: flex-end;
   gap: 0.75rem;
   flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .resident-payment-review__content {
+    gap: 0.8rem;
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+
+  .resident-payment-review__image img {
+    max-height: 40dvh;
+    object-fit: contain;
+  }
+
+  .resident-payment-review__actions {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+
+  .resident-payment-review__actions :deep(.p-button) {
+    min-height: 2.875rem;
+    border-radius: 0.8rem;
+    padding: 0.5rem 0.65rem;
+    font-size: 0.9375rem;
+  }
 }
 
 .resident-service-statistics-link {
@@ -1955,12 +2203,20 @@ const openBreakdown = (due: MaintenanceDue) => {
 
 .resident-service-statistics-link__content p:last-child {
   margin-top: 0.3rem;
-  color: var(--text-color-secondary);
+  color: var(--color-muted);
+  line-height: 1.5;
 }
 
 @media (max-width: 640px) {
+  .resident-service-statistics-link__icon,
+  .resident-service-statistics-link__content .eyebrow {
+    display: none;
+  }
+
   .resident-service-statistics-link {
-    grid-template-columns: auto minmax(0, 1fr);
+    border-left: 1px solid var(--color-border);
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: 0.75rem;
     padding: 0.9rem;
   }

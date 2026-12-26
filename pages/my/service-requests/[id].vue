@@ -8,17 +8,18 @@ definePageMeta({
 })
 
 const route = useRoute()
+const api = useApi()
 const toast = useToast()
 const serviceRequests = useServiceRequests('resident')
 const saving = ref(false)
 
-const { data, pending, refresh } = useResidentAsyncData(
+const { data, pending, error, refreshing, refreshFailed, refresh } = useResidentAsyncData(
   `my-service-request-${route.params.id}`,
   () =>
-    useApi()<{
+    api<{
       ok: true
       data: ServiceRequestDetail
-    }>(`/api/my/service-requests/${route.params.id}`),
+    }>(`/api/my/service-requests/${route.params.id}`, { showErrorToast: false }),
 )
 
 const ticketState = shallowRef<ServiceRequestDetail | null>(
@@ -95,24 +96,16 @@ const timelineCount = computed(
 
 <template>
   <div class="landing-page resident-ticket-detail">
-    <AppSkeletonState v-if="pending && !ticket" />
+    <ResidentListBack to="/my/service-requests" label="My requests" />
+    <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
+    <AppSkeletonState v-if="pending" label="Loading the request" />
+    <ResidentLoadError v-else-if="error" title="Couldn’t load the request" @retry="refresh" />
     <template v-else-if="ticket">
-      <div class="resident-ticket-detail__nav">
-        <Button
-          as="a"
-          href="/my/service-requests"
-          label="My requests"
-          icon="pi pi-arrow-left"
-          severity="secondary"
-          text
-        />
-      </div>
-      <TicketSummaryCard :ticket="ticket" />
+      <TicketSummaryCard :ticket="ticket" page-title />
       <section class="admin-two-column--wide resident-ticket-detail__content">
         <section class="surface-card">
           <div class="service-panel__header">
             <div>
-              <p class="eyebrow">Comments</p>
               <h2>Updates and notes</h2>
             </div>
           </div>
@@ -138,7 +131,6 @@ const timelineCount = computed(
         <section class="surface-card">
           <div class="service-panel__header">
             <div>
-              <p class="eyebrow">Timeline</p>
               <h2>Request history</h2>
             </div>
             <Button
@@ -202,36 +194,65 @@ const timelineCount = computed(
   font-size: 0.9rem;
 }
 
-.resident-ticket-detail__nav {
-  display: flex;
-  margin-bottom: -0.55rem;
-}
-
 .resident-ticket-detail__content > .surface-card {
   min-width: 0;
 }
 
 @media (max-width: 768px) {
-  .resident-ticket-detail__nav {
-    margin-bottom: -0.35rem;
+  .resident-ticket-detail :deep(.ticket-summary-card) {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
   }
 
-  .resident-ticket-detail__nav :deep(.p-button) {
-    min-height: 2.4rem;
-    padding-inline: 0.25rem 0.65rem;
+  .resident-ticket-detail :deep(.ticket-summary-card h1) {
+    margin-top: 0.4rem;
+    font-size: var(--resident-title);
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  .resident-ticket-detail :deep(.ticket-comment-panel__bubble) {
+    background: var(--color-bg);
+    box-shadow: none;
+    overflow-wrap: anywhere;
+  }
+
+  .resident-ticket-detail :deep(.ticket-comment-panel__bubble--mine) {
+    background: color-mix(in srgb, var(--color-brand) 8%, var(--color-surface));
+  }
+
+  .resident-ticket-detail :deep(.ticket-comment-panel__bubble p) {
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+
+  .resident-ticket-detail :deep(.ticket-comment-panel__bubble small) {
+    font-size: var(--resident-meta);
+    line-height: 1.4;
   }
 
   .resident-ticket-detail__content {
     gap: 0.85rem;
   }
 
+  .service-panel__header {
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .service-panel__header > div {
+    flex: 1 1 9rem;
+    overflow-wrap: anywhere;
+  }
+
   .service-panel__header h2 {
     margin: 0;
-    font-size: 1.05rem;
+    font-size: var(--resident-section);
   }
 
   .service-panel__header :deep(.p-button) {
-    min-height: 2.35rem;
+    min-height: 2.75rem;
   }
 }
 </style>

@@ -4,6 +4,7 @@ import { getPasswordPolicyMessage } from '~/shared/auth'
 
 definePageMeta({
   layout: 'public',
+  publicShell: 'compact',
   middleware: ['guest-only'],
   title: 'Reset Password',
 })
@@ -79,8 +80,10 @@ const submit = async () => {
 <template>
   <section class="auth-page">
     <div class="auth-card">
-      <AppBrandLogo class="auth-card__logo" />
-      <Tag severity="danger" value="Secure Reset" rounded />
+      <NuxtLink class="entry-brand" to="/" aria-label="AJOWA home">
+        <AppBrandLogo />
+        AJOWA
+      </NuxtLink>
       <h1>Reset password</h1>
       <p>Create a new password for your AJOWA account.</p>
 
@@ -91,14 +94,18 @@ const submit = async () => {
       <form v-else class="auth-form" @submit.prevent="submit">
         <label>
           <span>New password</span>
-          <Password v-model="form.password" toggle-mask :feedback="true" input-class="w-full" autocomplete="new-password" />
+          <Password v-model="form.password" required toggle-mask :feedback="true" input-class="w-full" autocomplete="new-password" />
         </label>
         <label>
           <span>Confirm password</span>
-          <Password v-model="form.confirmPassword" toggle-mask :feedback="false" input-class="w-full" autocomplete="new-password" />
+          <Password v-model="form.confirmPassword" required toggle-mask :feedback="false" input-class="w-full" autocomplete="new-password" />
         </label>
         <Button type="submit" label="Update password" :loading="loading" />
       </form>
+
+      <div class="auth-links">
+        <NuxtLink to="/login">Back to login</NuxtLink>
+      </div>
     </div>
   </section>
 </template>

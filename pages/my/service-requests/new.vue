@@ -20,7 +20,7 @@ const createIdempotencyKey = () =>
     : `${Date.now()}-${Math.random()}`
 const pendingIdempotencyKey = ref(createIdempotencyKey())
 
-const { data } = useResidentAsyncData('service-request-options-resident', () =>
+const { data, pending, error, refreshing, refreshFailed, refresh } = useResidentAsyncData('service-request-options-resident', () =>
   api<{
     ok: true
     data: {
@@ -28,7 +28,7 @@ const { data } = useResidentAsyncData('service-request-options-resident', () =>
       departments: ServiceDepartment[]
       staff: Array<{ id: string; fullName: string; email: string }>
     }
-  }>('/api/service-requests/options'),
+  }>('/api/service-requests/options', { showErrorToast: false }),
 )
 
 const submit = async (payload: ServiceRequestCreatePayload) => {
@@ -60,8 +60,11 @@ const submit = async (payload: ServiceRequestCreatePayload) => {
 <template>
   <div class="landing-page resident-ticket-create">
     <section class="hero-panel resident-ticket-create__hero">
-      <Tag severity="info" value="Service Request" rounded />
-      <h1>Raise Complaint / Service Request</h1>
+      <NuxtLink to="/my/service-requests" class="resident-back-link">
+        <i class="pi pi-arrow-left" aria-hidden="true" />
+        My requests
+      </NuxtLink>
+      <h1>Raise a service request</h1>
       <p>
         Share the issue, location, priority, and preferred visit time so the
         operations team can route it quickly.
@@ -91,7 +94,10 @@ const submit = async (payload: ServiceRequestCreatePayload) => {
       </div>
     </section>
 
+    <AppSkeletonState v-else-if="pending" label="Loading request options" />
+    <ResidentLoadError v-else-if="error" title="Couldn’t load request options" @retry="refresh" />
     <section v-else class="surface-card">
+      <AppRefreshWarning v-if="refreshFailed" :refreshing="refreshing" @retry="refresh" />
       <TicketForm
         :flat-options="data?.data.flats ?? []"
         :saving="saving"
@@ -113,6 +119,26 @@ const submit = async (payload: ServiceRequestCreatePayload) => {
 }
 
 @media (max-width: 768px) {
+  .resident-ticket-create :deep(.p-selectbutton) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .resident-ticket-create :deep(.p-togglebutton) {
+    padding-inline: 0.125rem;
+    min-height: 2.75rem;
+    font-size: 0.875rem;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  .resident-ticket-create :deep(.p-togglebutton-content) {
+    padding-inline: 0.25rem;
+    width: 100%;
+    height: 100%;
+  }
+
   .resident-ticket-create__hero {
     display: grid;
     gap: 0.45rem;

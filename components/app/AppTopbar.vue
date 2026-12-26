@@ -4,8 +4,9 @@ import type { MenuItem } from 'primevue/menuitem'
 import type { AppShellType } from '~/shared/shell'
 import ResidentAvatar from '~/components/residents/ResidentAvatar.vue'
 
-defineProps<{
+const props = defineProps<{
   shell: AppShellType
+  compact?: boolean
 }>()
 
 const appStore = useAppStore()
@@ -131,7 +132,7 @@ const toggleMenu = (event: Event) => {
 const isDesktopViewport = () => import.meta.client && window.matchMedia('(min-width: 769px)').matches
 
 const toggleNavigation = () => {
-  if (isDesktopViewport()) {
+  if (!props.compact && isDesktopViewport()) {
     appStore.toggleDesktopSidebar()
     return
   }
@@ -157,8 +158,9 @@ onMounted(() => {
       />
       <NuxtLink to="/" class="topbar-brand" aria-label="AJOWA home">
         <AppBrandLogo variant="mark" />
+        <span v-if="shell === 'resident'">AJOWA</span>
       </NuxtLink>
-      <h2>{{ pageTitle }}</h2>
+      <h2 v-if="!compact">{{ pageTitle }}</h2>
     </div>
 
     <div class="topbar-actions">
@@ -192,7 +194,7 @@ onMounted(() => {
         outlined
         @click="theme.toggle()"
       />
-      <Button class="avatar-trigger" text rounded :aria-label="avatarLabel" :title="userDisplayName" @click="toggleMenu">
+      <Button v-if="!compact || authStore.me" class="avatar-trigger" text rounded :aria-label="avatarLabel" :title="userDisplayName" @click="toggleMenu">
         <ResidentAvatar
           :name="userDisplayName"
           :src="userProfilePhotoUrl"
