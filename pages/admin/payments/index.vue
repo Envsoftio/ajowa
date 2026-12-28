@@ -1289,6 +1289,7 @@ const onProofFileChange = async (event: Event) => {
         </div>
         <div class="list-page__exports">
           <Button as="router-link" to="/admin/payments/new" label="Record payment" icon="pi pi-plus" />
+          <Button as="router-link" to="/admin/payments/cam-import" label="Import CAM payments" icon="pi pi-file-excel" severity="secondary" outlined />
           <Button label="Refresh" icon="pi pi-refresh" severity="secondary" outlined :loading="pending" @click="() => refresh()" />
           <Button
             as="a"

@@ -2432,6 +2432,15 @@ watch(
         </div>
         <div class="billing-command-actions">
           <Button
+            v-if="camRunFlow"
+            as="router-link"
+            to="/admin/payments/cam-import"
+            label="Import CAM payments"
+            icon="pi pi-file-excel"
+            severity="secondary"
+            outlined
+          />
+          <Button
             v-if="!camRunFlow"
             label="Create period"
             icon="pi pi-calendar-plus"

@@ -184,7 +184,7 @@ export const paymentUpdateSchema = z.object({
 export type PaymentPreviewInput = z.output<typeof paymentPreviewSchema>
 export type PaymentUpdateInput = z.output<typeof paymentUpdateSchema>
 
-type DueRow = {
+export type DueRow = {
   id: string
   society_id: string
   billing_period_id: string
@@ -328,7 +328,7 @@ const getPaymentCreditedBalance = (due: DueRow & { computedBalance?: number }) =
   )
 }
 
-const buildAllocationLineAmounts = (
+export const computePaymentDue = (
   due: DueRowWithPaymentEvents,
   allocatedAmount: number,
   asOfDate: string,
@@ -336,7 +336,7 @@ const buildAllocationLineAmounts = (
   lateFeePerDay: number,
   dgLateFeePolicy: DgLateFeePolicy,
 ) => {
-  const computed = computeDgAwareBillingDueAmounts(
+  return computeDgAwareBillingDueAmounts(
     {
       dueDate: due.due_date,
       billingPeriodChargeType: due.billing_period_charge_type,
@@ -351,17 +351,19 @@ const buildAllocationLineAmounts = (
       paidAmount: roundMoney(Number(due.paid_amount) + allocatedAmount),
       waivedAmount: Number(due.waived_amount),
       storedStatus: due.status,
-      paymentEvents: [
-        ...due.paymentEvents,
-        { paymentDate: asOfDate, amount: allocatedAmount },
-      ],
+      paymentEvents: allocatedAmount > 0
+        ? [...due.paymentEvents, { paymentDate: asOfDate, amount: allocatedAmount }]
+        : due.paymentEvents,
     },
     asOfDate,
     graceDays,
     lateFeePerDay,
     dgLateFeePolicy,
   )
+}
 
+const buildAllocationLineAmounts = (...args: Parameters<typeof computePaymentDue>) => {
+  const computed = computePaymentDue(...args)
   return {
     dueAmount: computed.totalAmount,
     lateFeeComponent: computed.lateFeeAmount,
@@ -413,7 +415,7 @@ const syncFlatCamAdvancePaidUntil = async (
   })
 }
 
-const getPaymentPolicy = async (client: PoolClient, societyId: string) => {
+export const getPaymentPolicy = async (client: PoolClient, societyId: string) => {
   const result = await client.query<{ settings: Record<string, unknown> }>(
     `select settings from society_profile where id = $1 limit 1`,
     [societyId],
@@ -551,23 +553,9 @@ const selectAllocatableDues = async (
 
   const allocatableDues = result.rows.map((due) => {
     const paymentEvents = paymentEventsByDueId.get(due.id) ?? []
-    const computed = computeDgAwareBillingDueAmounts(
-      {
-        dueDate: due.due_date,
-        billingPeriodChargeType: due.billing_period_charge_type,
-        billingPeriodStartDate: due.billing_period_start_date,
-        billingPeriodEndDate: due.billing_period_end_date,
-        chargeBreakdown: Array.isArray(due.charge_breakdown)
-          ? due.charge_breakdown
-          : [],
-        lateFeeStartsOn: due.late_fee_starts_on,
-        manualLateFeeStartsOn: due.manual_late_fee_starts_on,
-        baseAmount: Number(due.base_amount),
-        paidAmount: Number(due.paid_amount),
-        waivedAmount: Number(due.waived_amount),
-        storedStatus: due.status,
-        paymentEvents,
-      },
+    const computed = computePaymentDue(
+      { ...due, paymentEvents },
+      0,
       asOfDate,
       input.graceDays,
       input.lateFeePerDay,
@@ -589,9 +577,10 @@ const selectAllocatableDues = async (
     : allocatableDues
 }
 
-const previewPaymentAllocationWithClient = async (
+export const previewPaymentAllocationWithClient = async (
   client: PoolClient,
   input: PaymentAllocationInput,
+  lockRows = false,
 ) => {
   const societyResult = await client.query<{ society_id: string }>(
     `select society_id from flats where id = $1 limit 1`,
@@ -616,6 +605,7 @@ const previewPaymentAllocationWithClient = async (
       flatId: input.flatId,
       chargeType: input.chargeType,
       mode: input.allocationMode,
+      lockRows,
       selectedDueIds: input.selectedDueIds,
       graceDays: policy.graceDays,
       lateFeePerDay: policy.lateFeePerDay,
@@ -993,7 +983,7 @@ export const allocateMaintenancePaymentWithClient = async (
   if (snapshotAdvanceCreditScope.success) {
     previewInput.advanceCreditScope = snapshotAdvanceCreditScope.data
   }
-  const preview = await previewPaymentAllocationWithClient(client, previewInput)
+  const preview = await previewPaymentAllocationWithClient(client, previewInput, true)
 
   if (
     preview.advanceAmount > 0 &&
@@ -1855,6 +1845,7 @@ export const updatePaymentWithClient = async (
     const nextPreview = await previewPaymentAllocationWithClient(
       client,
       previewInput,
+      true,
     )
 
     if (
@@ -2879,6 +2870,9 @@ export const generatePaymentReceiptPdf = async (
   }
 }
 
+export const formatReceiptNumber = (societyCode: string, year: number, value: string) =>
+  `${societyCode}-${year}-${value.padStart(6, '0')}`
+
 export const assignReceiptNumberForPayment = async (
   client: PoolClient,
   paymentId: string,
@@ -2910,7 +2904,7 @@ export const assignReceiptNumberForPayment = async (
     `select next_yearly_sequence('RECEIPT', $1)::text as value`,
     [year],
   )
-  const receiptNumber = `${runtimeConfig.societyCode}-${year}-${String(seq.rows[0]?.value ?? '1').padStart(6, '0')}`
+  const receiptNumber = formatReceiptNumber(runtimeConfig.societyCode, year, seq.rows[0]?.value ?? '1')
   await client.query(
     `
       update payments
@@ -3006,7 +3000,7 @@ export const enqueueReceiptReadyNotification = async (paymentId: string) => {
       ? `Receipt ${payment.receipt_number}`
       : 'Your receipt'
 
-    return enqueueNotificationForUsers(client, {
+    return await enqueueNotificationForUsers(client, {
       societyId: payment.society_id,
       eventKey: 'receipt.ready',
       category: 'PAYMENTS',

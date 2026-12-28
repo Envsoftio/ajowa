@@ -150,16 +150,29 @@ export const runPaymentReconciliationBatch = async () => {
   for (const id of attempts) {
     if (await reconcileAttempt(id, workerId)) attemptsCompleted += 1
   }
-  const jobs = await claimEffectJobs(workerId)
+  // An import queues two jobs per invoice. Keep the lease small and process
+  // several groups per scheduled run without increasing gateway lookups.
+  const stopClaimingAt = Date.now() + 120_000
+  let jobsClaimed = 0
   let jobsCompleted = 0
-  for (const job of jobs) {
-    if (await processEffectJob(job, workerId)) jobsCompleted += 1
-  }
+  do {
+    const jobs = await claimEffectJobs(workerId)
+    jobsClaimed += jobs.length
+    const completedBefore = jobsCompleted
+    for (const job of jobs) {
+      if (await processEffectJob(job, workerId)) jobsCompleted += 1
+    }
+    if (
+      jobs.length < PAYMENT_RECONCILIATION_BATCH_SIZE ||
+      jobsCompleted === completedBefore
+    )
+      break
+  } while (jobsClaimed < 100 && Date.now() < stopClaimingAt)
 
   return {
     attemptsClaimed: attempts.length,
     attemptsCompleted,
-    jobsClaimed: jobs.length,
+    jobsClaimed,
     jobsCompleted,
   }
 }

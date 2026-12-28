@@ -407,6 +407,9 @@ export const mapReconciliationAccountRow = (
 
 const roundMoney = (value: number) => Math.round(value * 100) / 100
 
+export const formatJournalVoucherNumber = (year: number, value: string) =>
+  `JV-${year}-${value.padStart(6, '0')}`
+
 export const nextJournalVoucherNumber = async (
   client: PoolClient,
   dateValue: string,
@@ -416,7 +419,7 @@ export const nextJournalVoucherNumber = async (
     `select next_yearly_sequence('JOURNAL_VOUCHER', $1)::text as value`,
     [year],
   )
-  return `JV-${year}-${String(result.rows[0]?.value ?? '1').padStart(6, '0')}`
+  return formatJournalVoucherNumber(year, result.rows[0]?.value ?? '1')
 }
 
 const assertNoClosedPeriodOverlap = async (
@@ -1269,14 +1272,22 @@ const getMaintenanceReceiptAmounts = async (
     `,
     [paymentId],
   )
+  return splitMaintenanceReceipt(
+    paymentAmount,
+    Number(result.rows[0]?.late_fee ?? 0),
+    Number(result.rows[0]?.advance_amount ?? 0),
+  )
+}
+
+export const splitMaintenanceReceipt = (
+  paymentAmount: number,
+  lateFeeComponent: number,
+  advance: number,
+) => {
   const amount = roundMoney(paymentAmount)
-  const advanceAmount = roundMoney(
-    Math.min(amount, Number(result.rows[0]?.advance_amount ?? 0)),
-  )
+  const advanceAmount = roundMoney(Math.min(amount, advance))
   const allocatedReceiptAmount = roundMoney(amount - advanceAmount)
-  const lateFee = roundMoney(
-    Math.min(allocatedReceiptAmount, Number(result.rows[0]?.late_fee ?? 0)),
-  )
+  const lateFee = roundMoney(Math.min(allocatedReceiptAmount, lateFeeComponent))
 
   return {
     amount,

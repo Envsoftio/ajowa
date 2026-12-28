@@ -10,7 +10,7 @@ import {
   allocateMaintenancePaymentWithClient,
   assignReceiptNumberForPayment,
   paymentChargeTypeSchema,
-  previewPaymentAllocation,
+  previewPaymentAllocationWithClient,
   type PaymentPreviewInput,
 } from './payments'
 import { postOnlineMaintenanceReceiptJournal } from './finance'
@@ -251,7 +251,9 @@ export const initiateOnlinePayment = async (
     flatId: input.flatId,
     idempotencyKey: input.idempotencyKey,
   })
-  const preview = await previewPaymentAllocation(buildPreviewInput(input))
+  let allocationPreview: Awaited<
+    ReturnType<typeof previewPaymentAllocationWithClient>
+  >
   const fingerprint = buildOnlinePaymentRequestFingerprint({
     societyId: authMe.user.societyId,
     payerUserId: authMe.user.id,
@@ -270,7 +272,10 @@ export const initiateOnlinePayment = async (
   let paymentId: string
   let attempt: AttemptRow | undefined
   try {
-    await client.query('begin')
+    // CAM imports read pending attempts and write dues. Checkout must read the
+    // same dues and write its attempt in one serializable transaction as well.
+    const isCam = input.chargeType === 'CAM'
+    await client.query(isCam ? 'begin isolation level serializable' : 'begin')
     await client.query(
       `select pg_advisory_xact_lock(hashtextextended($1, 0))`,
       [[authMe.user.societyId, authMe.user.id, input.flatId].join(':')],
@@ -314,6 +319,24 @@ export const initiateOnlinePayment = async (
         },
       })
     }
+    const preview = await previewPaymentAllocationWithClient(
+      client,
+      buildPreviewInput(input),
+      isCam,
+    )
+    if (
+      isCam &&
+      input.allocationMode === 'SELECTED_PERIODS' &&
+      preview.advanceAmount > 0
+    ) {
+      throw new AppError({
+        code: 'CONFLICT',
+        statusCode: 409,
+        message:
+          'The CAM amount exceeds the current balance. Refresh your dues before paying.',
+      })
+    }
+    allocationPreview = preview
     const paymentResult = await client.query<{
       id: string
       society_id: string
@@ -438,6 +461,14 @@ export const initiateOnlinePayment = async (
     await client.query('commit')
   } catch (error) {
     await client.query('rollback')
+    if (['40001', '40P01'].includes((error as { code?: string }).code ?? '')) {
+      throw new AppError({
+        code: 'CONFLICT',
+        statusCode: 409,
+        message:
+          'The payment details changed. Refresh your dues and check the latest balance.',
+      })
+    }
     throw error
   } finally {
     client.release()
@@ -467,7 +498,7 @@ export const initiateOnlinePayment = async (
           }
         : {}),
       retryAllowed: false,
-      allocationPreview: preview,
+      allocationPreview,
     }
   }
 
@@ -484,7 +515,7 @@ export const initiateOnlinePayment = async (
       txnid: attempt.merchant_transaction_id,
       status: 'PENDING_VERIFICATION',
       retryAllowed: false,
-      allocationPreview: preview,
+      allocationPreview,
     }
   }
 
@@ -574,7 +605,7 @@ export const initiateOnlinePayment = async (
       currency: EASEBUZZ_CURRENCY,
       status: 'INITIATED',
       retryAllowed: false,
-      allocationPreview: preview,
+      allocationPreview,
     }
   } catch (error) {
     if (error instanceof AppError) throw error
@@ -600,7 +631,7 @@ export const initiateOnlinePayment = async (
       status: 'PENDING_VERIFICATION',
       code: 'PAYMENT_STATUS_UNKNOWN',
       retryAllowed: false,
-      allocationPreview: preview,
+      allocationPreview,
     }
   }
 }
