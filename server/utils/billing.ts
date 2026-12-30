@@ -1,7 +1,7 @@
 import * as QRCode from 'qrcode'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
-import { BILL_NOTIFICATION_REQUEST_BATCH_SIZE } from '~/shared/billing'
+import { BILL_NOTIFICATION_REQUEST_BATCH_SIZE, roundAreaRateChargeAmount } from '~/shared/billing'
 import type { ChargeBreakdownItem } from '~/types/domain'
 import { AppError } from './errors'
 import { camAdvanceCoverageLateralSql } from './cam-advance'
@@ -286,12 +286,6 @@ export const getBillingCycleMultiplier = (period: {
 
 export const getBillingCycleLabel = (cycleMultiplier: number) =>
   `${cycleMultiplier} ${cycleMultiplier === 1 ? 'month' : 'months'}`
-
-const roundAreaRateChargeAmount = (
-  areaSqFt: number,
-  ratePerSqFt: number,
-  cycleMultiplier = 1,
-) => Math.ceil(areaSqFt * ratePerSqFt * Math.max(1, cycleMultiplier))
 
 export type DueAmountInput = {
   dueDate: string

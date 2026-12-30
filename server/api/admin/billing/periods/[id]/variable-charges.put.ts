@@ -8,6 +8,7 @@ import {
   writeMasterAudit,
 } from '~/server/utils/master-data'
 import { AppError } from '~/server/utils/errors'
+import { roundAreaRateChargeAmount } from '~/shared/billing'
 import type { ChargeBreakdownItem } from '~/types/domain'
 
 const variableChargesSchema = z.object({
@@ -69,11 +70,6 @@ type VariableChargeConfig = {
 
 const roundVariableChargeMoney = (value: number) =>
   Math.round(value * 100) / 100
-const roundAreaRateChargeAmount = (
-  areaSqFt: number,
-  ratePerSqFt: number,
-  cycleMultiplier = 1,
-) => Math.ceil(areaSqFt * ratePerSqFt) * Math.max(1, cycleMultiplier)
 
 const normalizeOptionalText = (value: string | null | undefined) => {
   const normalized = value?.trim()

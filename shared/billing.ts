@@ -3,6 +3,13 @@ export const CAM_DUE_GENERATION_BATCH_SIZE = 10
 export const BILL_NOTIFICATION_REQUEST_BATCH_SIZE = 40
 export const BILLING_BATCH_MAX_ATTEMPTS = 3
 
+// Each month is billed in whole rupees, including months left after CAM advance coverage.
+export const roundAreaRateChargeAmount = (
+  areaSqFt: number,
+  ratePerSqFt: number,
+  cycleMultiplier = 1,
+) => Math.ceil(areaSqFt * ratePerSqFt) * Math.max(1, cycleMultiplier)
+
 export const isDgDueDateAfterPeriod = (periodEndDate: string, dueDate: string) =>
   dueDate > periodEndDate
 
