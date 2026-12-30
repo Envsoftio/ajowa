@@ -195,6 +195,7 @@ export async function readExpenseWorkbook(
     !/^[a-f0-9]{64}$/.test(signature) ||
     sheet.rowCount > expenseLimit + 4 ||
     sheet.columnCount > 12 ||
+    [1, 2, 3, 4].some((n) => sheet.getRow(n).hidden) ||
     headings.some(
       (h, i) =>
         sheet.getColumn(i + 1).hidden ||
@@ -215,12 +216,24 @@ export async function readExpenseWorkbook(
     if (line.getCell(12).value != null)
       throw new Error(`Row ${row} has unexpected data beyond Notes.`)
     function read(col: number) {
-      const v = line.getCell(col).value
+      const cell = line.getCell(col)
+      // ExcelJS returns the top-left value for every cell in a merged range.
+      if (cell.isMerged)
+        throw new Error(
+          `Row ${row} contains merged cells. Unmerge them and check each value before importing.`,
+        )
+      const v = cell.value
       if (v == null) return ''
       if (typeof v === 'string') return v.trim()
       if (col === 1 && v instanceof Date && v.getTime() % 86400000 === 0)
         return v.toISOString().slice(0, 10)
-      if (col === 7 && typeof v === 'number') return String(v)
+      if (col === 7 && typeof v === 'number') {
+        if (cell.numFmt?.includes('%'))
+          throw new Error(
+            `Row ${row} has a percentage in Amount. Enter the actual amount in rupees.`,
+          )
+        return String(v)
+      }
       invalidCells.push(`Row ${row}, ${headings[col - 1]}`)
       return ''
     }

@@ -27,7 +27,20 @@ async function stageExpenseInvoice(
   parts: MultipartFormPart[],
 ) {
   const file = parts.find((p) => p.name === 'file')
-  const filename = file?.filename
+  const filename =
+    parts.find((p) => p.name === 'originalName')?.data.toString() ??
+    file?.filename
+  if (
+    filename &&
+    (filename.length > 255 ||
+      /[\\/]/.test(filename) ||
+      Array.from(filename).some(
+        (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+      ))
+  )
+    throw invalid(
+      'Choose an invoice filename up to 255 characters without path separators or control characters.',
+    )
   const checksum =
     parts.find((p) => p.name === 'checksum')?.data.toString() ?? ''
   const chunk = parts.some((p) => p.name === 'chunk')

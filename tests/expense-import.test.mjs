@@ -101,6 +101,52 @@ test('only staff with finance management access can open the expense import page
   )
 })
 
+test('copied cells cannot silently change the vendor, amount or payment defaults', async () => {
+  const template = {
+    period,
+    categories: [{ label: 'Electricity', required: true }],
+    accounts: ['Office'],
+    modes: ['CASH'],
+    signature: 'f'.repeat(64),
+  }
+  const book = new ExcelJS.Workbook()
+  await book.xlsx.load(await buildExpenseWorkbook(template))
+  const sheet = book.getWorksheet('Expenses')
+  sheet.getCell('I1').value = 'Office'
+  sheet.getCell('I2').value = 'CASH'
+  sheet.getRow(5).values = [
+    period.start,
+    'Power',
+    'Supplier',
+    '00012',
+    'Electricity',
+    null,
+    0.75,
+  ]
+  const read = async () =>
+    readExpenseWorkbook(
+      new Uint8Array(await book.xlsx.writeBuffer()).buffer,
+      period,
+    )
+  sheet.mergeCells('B5:C5')
+  await assert.rejects(read(), /merged/i)
+  sheet.unMergeCells('B5:C5')
+  sheet.getCell('C5').value = 'Supplier'
+  sheet.getRow(5).hidden = true
+  await assert.rejects(read(), /Unhide/)
+  sheet.getRow(5).hidden = false
+  sheet.getRow(2).hidden = true
+  await assert.rejects(read(), /hidden|modified/i)
+  sheet.getRow(2).hidden = false
+  sheet.getCell('G5').numFmt = '0.00%'
+  await assert.rejects(read(), /percentage/i)
+  sheet.getCell('G5').numFmt = '#,##0.00'
+  const { rows } = await read()
+  assert.equal(rows[0].vendor, 'Supplier')
+  assert.equal(rows[0].amount, '0.75')
+  assert.equal(rows[0].mode, 'CASH')
+})
+
 test('expense workbook, review and atomic ledger match manual entry for the selected dates', async (t) => {
   const { db, query, client, actor } = await fixture(t)
   const template = await getExpenseTemplate(client, actor, period)
@@ -174,6 +220,7 @@ test('expense workbook, review and atomic ledger match manual entry for the sele
     { category: 'Income' },
     { account: 'Other' },
     { reference: '00013' },
+    { reference: '00 013' },
     { invoice: '00013' },
   ]) {
     const failed = await run({ ...input, rows: edit(patch) })
@@ -459,6 +506,19 @@ test('Excel alone posts entries with required invoices, then manual uploads leav
     confirmation: preview.token,
   })
   const id = posted.rows[0].transactionId
+  const duplicate = await runExpenseImport(client, actor, {
+    ...input,
+    rows: [
+      {
+        ...input.rows[0],
+        invoice: 'DIFFERENT',
+        reference: 'upi- 11',
+        title: 'Edited title',
+      },
+    ],
+  })
+  assert.equal(duplicate.token, null)
+  assert.match(duplicate.rows[0].errors.join(), /existing expense/)
   const financial = () =>
     query(`select to_jsonb(t) as t,to_jsonb(p) as p,to_jsonb(j) as journal,to_jsonb(l) as line
     from transactions t join expense_payments p on t.id=p.transaction_id
@@ -573,6 +633,13 @@ test('private multipart invoice upload reassembles 10 MB, verifies content, reje
     matchExpenseInvoices([row, { ...row }], [file]),
     /exactly one/,
   )
+  await assert.rejects(
+    matchExpenseInvoices(
+      [{ invoice: 'INV-02', file: 'INV-01.pdf' }, row],
+      [file],
+    ),
+    /exactly one/,
+  )
   await matchExpenseInvoices([row], [file])
   assert.equal(row.file, file.name)
   const user = { id: actor.userId, societyId: actor.societyId }
@@ -615,4 +682,60 @@ test('private multipart invoice upload reassembles 10 MB, verifies content, reje
     ),
     [],
   )
+  // Exercise the manual multipart branch with the same browser form fields.
+  const { invoiceChecksum } = await import('../shared/expense-invoices.ts')
+  const { createContentDisposition } =
+    await import('../server/utils/file-response.ts')
+  const { validateHeaderValue } = await import('node:http')
+  t.mock.method(getDatabasePool(), 'connect', async () => ({
+    ...client,
+    release() {},
+  }))
+  const template = await getExpenseTemplate(client, actor, period)
+  const input = expenseImportSchema.parse({
+    period,
+    signature: template.signature,
+    rows: [
+      {
+        row: 5,
+        date: period.start,
+        title: 'Power',
+        vendor: 'Power supplier',
+        amount: '12.50',
+        category: template.categories[1].label,
+        account: template.accounts[0],
+        mode: 'CASH',
+        invoice: 'INV-45',
+        reference: '',
+        file: '',
+        notes: '',
+      },
+    ],
+  })
+  const review = await runExpenseImport(client, actor, input)
+  const posted = await runExpenseImport(client, actor, {
+    ...input,
+    confirmation: review.token,
+  })
+  const document = new File(['%PDF-1.7 sample'], 'बिल; April – INV-45.pdf', {
+    type: 'application/pdf',
+  })
+  await uploadExpenseInvoice(
+    document,
+    await invoiceChecksum(document),
+    async (form) => {
+      form.append('transactionId', posted.rows[0].transactionId)
+      form.append('date', period.start)
+      form.append('amount', '12.50')
+      return send(form)
+    },
+  )
+  const [attachment] = await query(
+    'select file_name,transaction_id from transaction_attachments',
+  )
+  assert.equal(attachment.transaction_id, posted.rows[0].transactionId)
+  assert.equal(attachment.file_name, document.name)
+  const header = createContentDisposition('inline', attachment.file_name)
+  validateHeaderValue('content-disposition', header)
+  assert.ok(header.includes(encodeURIComponent(document.name)))
 })

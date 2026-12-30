@@ -34,11 +34,13 @@ export async function matchExpenseInvoices(rows: ExpenseRow[], files: File[]) {
   const problems: string[] = []
   for (const file of files) {
     const stem = file.name.replace(/\.[^.]+$/, '')
-    const candidates = explicit.get(file.name) ?? invoices.get(stem) ?? []
+    const byNumber = invoices.get(stem) ?? []
+    const candidates = explicit.get(file.name) ?? byNumber
     const row = candidates[0]
     if (
       !row ||
       candidates.length !== 1 ||
+      (byNumber.length > 0 && !byNumber.includes(row)) ||
       matched.has(row) ||
       (row.file && row.file !== file.name)
     ) {
@@ -90,8 +92,10 @@ export async function uploadExpenseInvoice(
         offset + invoicePartSize,
         invoiceType(file.name) ?? '',
       ),
-      file.name,
+      'invoice.' + file.name.split('.').pop(),
     )
+    // Multipart filename headers can lose punctuation or non-ASCII characters.
+    form.append('originalName', file.name)
     form.append('checksum', checksum)
     if (final) {
       for (const id of previous) form.append('partId', id)

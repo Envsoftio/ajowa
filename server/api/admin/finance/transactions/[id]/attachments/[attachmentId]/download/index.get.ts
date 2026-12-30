@@ -1,6 +1,7 @@
 import { requireRole } from '~/server/utils/auth'
 import { getDatabasePool } from '~/server/utils/database'
 import { downloadPrivateFile } from '~/server/utils/storage'
+import { createContentDisposition } from '~/server/utils/file-response'
 
 export default defineEventHandler(async (event) => {
   const authMe = await requireRole(event, ['ADMIN', 'MANAGER'])
@@ -37,7 +38,7 @@ export default defineEventHandler(async (event) => {
   setHeader(
     event,
     'content-disposition',
-    `inline; filename="${attachment.file_name.replace(/"/g, '')}"`,
+    createContentDisposition('inline', attachment.file_name),
   )
 
   return buffer

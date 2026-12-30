@@ -136,6 +136,10 @@ export async function getExpenseTemplate(
   }
 }
 
+// Normalize only comparison keys. Preserve the original values in the ledger.
+const numberKey = (value: string) => value.replace(/\s+/g, '')
+const nameKey = (value: string) => value.trim().replace(/\s+/g, ' ')
+
 // Compare with manual entries and older imports across all dates, including unposted drafts.
 async function existingExpenses(
   client: PoolClient,
@@ -148,8 +152,10 @@ async function existingExpenses(
       num int, vendor text, invoice text, reference text, bank uuid, day date, amount numeric, title text, checksum text, category uuid, mode text)),
     existing as (
       select t.id,t.transaction_date,t.amount,t.bank_account_id,p.mode,
-        lower(btrim(t.counterparty_name)) as vendor,lower(btrim(t.title)) as title,
-        lower(btrim(t.voucher_number)) as invoice,lower(btrim(p.reference_number)) as reference
+        lower(btrim(regexp_replace(t.counterparty_name,'[[:space:]\u00a0]+',' ','g'))) as vendor,
+        lower(btrim(regexp_replace(t.title,'[[:space:]\u00a0]+',' ','g'))) as title,
+        lower(regexp_replace(t.voucher_number,'[[:space:]\u00a0]+','','g')) as invoice,
+        lower(regexp_replace(p.reference_number,'[[:space:]\u00a0]+','','g')) as reference
       from transactions t left join expense_payments p on p.transaction_id=t.id and p.society_id=t.society_id
       where t.society_id=$1 and t.transaction_type='EXPENSE'
     )
@@ -167,7 +173,18 @@ async function existingExpenses(
         and x.day between case when t.voucher_number like 'AJOWA-SUM-EXP-202505-%' then date '2025-04-01'
           else date_trunc('month',t.transaction_date)::date end and t.transaction_date
   `,
-    [societyId, JSON.stringify(postings)],
+    [
+      societyId,
+      JSON.stringify(
+        postings.map((p) => ({
+          ...p,
+          vendor: nameKey(p.vendor),
+          title: nameKey(p.title),
+          invoice: p.invoice && numberKey(p.invoice),
+          reference: numberKey(p.reference),
+        })),
+      ),
+    ],
   )
   return {
     duplicates: new Set(rows.filter((x) => !x.summary).map((x) => x.num)),
@@ -196,7 +213,7 @@ async function reviewExpenses(
   // Different vendors can issue the same invoice number for cash purchases.
   // Only scope the fallback by vendor when no other payment uses that reference.
   const refKey = (account: string, reference: string) =>
-    JSON.stringify([account, reference]).toLowerCase()
+    JSON.stringify([account, numberKey(reference)]).toLowerCase()
   const paymentRefs = new Set(
     rows
       .filter((r) => r.mode !== 'CASH' || r.reference)
@@ -248,13 +265,21 @@ async function reviewExpenses(
       catalog.highValueThreshold > 0 && amount >= catalog.highValueThreshold
     const reference = r.reference || r.invoice
     if (r.invoice)
-      unique('Repeated invoice for this vendor.', r.vendor, r.invoice)
+      unique(
+        'Repeated invoice for this vendor.',
+        nameKey(r.vendor),
+        numberKey(r.invoice),
+      )
     if (reference && paymentRefs.has(refKey(r.account, reference)))
-      unique('Repeated reference for this account.', r.account, reference)
+      unique(
+        'Repeated reference for this account.',
+        r.account,
+        numberKey(reference),
+      )
     unique(
       'Same vendor, title, date and amount.',
-      r.vendor,
-      r.title,
+      nameKey(r.vendor),
+      nameKey(r.title),
       r.date,
       amount,
     )
