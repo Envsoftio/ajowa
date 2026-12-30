@@ -1016,8 +1016,9 @@ export const cleanupFailedUploads = async (olderThanHours = 24): Promise<Cleanup
       `
         select ${fileRecordColumns}
         from public.file_objects
-        where upload_status = any($1::text[])
-          and updated_at <= $2
+        where (upload_status = any($1::text[]) and updated_at <= $2)
+          or (storage_target_key = 'finance_attachments' and related_record_type in ('expense_import','expense_import_part')
+              and upload_status = 'READY' and uploaded_at < now() - interval '24 hours')
       `,
       [['PENDING', 'FAILED'], cutoff],
     )

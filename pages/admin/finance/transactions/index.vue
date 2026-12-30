@@ -35,6 +35,7 @@ type PeriodsResponse = { ok: true; data: { items: BillingPeriod[] } }
 type SocietyResponse = { ok: true; data: SocietyProfile }
 
 const api = useApi()
+const authStore = useAuthStore()
 const route = useRoute()
 const { filters, query, resetFilters, applyQuickFilter } =
   useFinanceTransactionFilters()
@@ -337,6 +338,15 @@ const onSort = (event: { sortField?: string; sortOrder?: number }) => {
             to="/admin/finance/transactions/new?type=expense"
             label="Add expense"
             icon="pi pi-minus-circle"
+          />
+          <Button
+            v-if="authStore.me?.user.permissions.includes('finance.manage')"
+            as="router-link"
+            :to="{ path: '/admin/finance/transactions/expense-import', query: { start: filters.dateFrom || undefined, end: filters.dateTo || undefined } }"
+            label="Import expenses"
+            icon="pi pi-file-excel"
+            severity="secondary"
+            outlined
           />
           <Button
             as="router-link"

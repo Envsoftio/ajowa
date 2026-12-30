@@ -290,6 +290,15 @@ const reverseTransaction = async () => {
             <p>{{ transaction.counterpartyName || 'No vendor/source recorded' }}</p>
           </div>
           <div class="list-page__exports">
+            <ExpenseInvoiceUpload
+              v-if="!editing && transaction.transactionType === 'EXPENSE' && transaction.status === 'POSTED' && !activeAttachment && !transaction.tenantMoveCaseId && authStore.me?.user.permissions.includes('finance.manage')"
+              :id="transaction.id"
+              :date="transaction.transactionDate"
+              :title="transaction.title"
+              :vendor="transaction.counterpartyName"
+              :amount="transaction.amount"
+              @attached="refreshDetail()"
+            />
             <Button
               v-if="!editing && canEditTransaction"
               label="Edit"

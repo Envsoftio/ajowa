@@ -145,6 +145,7 @@ export const getAdminRoutePermission = (path: string) => {
   }
   if (
     pathname.startsWith('/admin/finance/transactions/new') ||
+    pathname.startsWith('/admin/finance/transactions/expense-import') ||
     pathname.startsWith('/admin/finance/accounts') ||
     pathname.startsWith('/admin/finance/bank-accounts') ||
     pathname.startsWith('/admin/finance/categories') ||

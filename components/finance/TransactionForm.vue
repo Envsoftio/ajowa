@@ -442,6 +442,13 @@ const submit = async (submitForPosting: boolean) => {
                   : 'Add income'
             }}
           </h1>
+          <NuxtLink
+            v-if="!isEditing && form.transactionType === 'EXPENSE'"
+            to="/admin/finance/transactions/expense-import"
+          >
+            <i class="pi pi-file-excel" aria-hidden="true" />
+            Import expenses from Excel
+          </NuxtLink>
         </div>
         <TransactionTypeToggle v-model="form.transactionType" />
       </div>
