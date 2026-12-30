@@ -765,6 +765,7 @@ export type BillingPeriod = AuditFields & {
   lockReason: string | null
   status: BillingPeriodStatus
   dueCount?: number
+  draftDueCount?: number
   paidDueCount?: number
   unpaidDueCount?: number
 }

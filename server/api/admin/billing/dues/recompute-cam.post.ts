@@ -3,14 +3,12 @@ import { createApiSuccess, readJsonBody } from '~/server/utils/api'
 import { requireRole } from '~/server/utils/auth'
 import { getArrangementLateFeeStartsOn } from '~/server/utils/cam-payment-arrangements'
 import { getDatabasePool } from '~/server/utils/database'
-import { recomputeUserAccessForPairs } from '~/server/utils/qr-access'
 import {
   applyCamAdvanceCoverageToChargeBreakdown,
   appendChargeLookup,
   camDueRecomputeSchema,
   computeBillingDueAmounts,
   getBillingCycleMultiplier,
-  getVerifiedDuePaymentEvents,
   hasUnresolvedAreaRateCharge,
   removeChargesOverriddenByPeriod,
   resolveChargeBreakdown,
@@ -67,7 +65,6 @@ type DueUpdatePayload = {
   lateFeeAmount: number
   totalAmount: number
   balanceAmount: number
-  status: string
   arrangementId: string | null
   lateFeeStartsOn: string | null
   chargeBreakdown: ChargeBreakdownItem[]
@@ -218,6 +215,7 @@ export default defineEventHandler(async (event) => {
         from billing_periods
         where id = $1 and society_id = $2
         limit 1
+        for share
       `,
       [body.billingPeriodId, authMe.user.societyId],
     )
@@ -252,6 +250,8 @@ export default defineEventHandler(async (event) => {
     )
     const settings = normalizeSocietySettings(settingsResult.rows[0]?.settings)
 
+    // Generation issues bills as OPEN or PAID. Even an unpaid invoice must keep
+    // its original charge breakdown when a later run uses different rounding.
     const flatFilterClause = flatIds.length ? 'and md.flat_id = any($3::uuid[])' : ''
     const dueResult = await client.query<DueRow>(
       `
@@ -287,9 +287,12 @@ export default defineEventHandler(async (event) => {
         ) arrangement on true
         where md.society_id = $1
           and md.billing_period_id = $2
-          and md.status not in ('WAIVED', 'CANCELLED')
+          and md.status = 'DRAFT'
+          and md.paid_amount = 0
+          and md.waived_amount = 0
           ${flatFilterClause}
         order by b.sort_order asc, md.flat_id asc
+        for update of md
       `,
       flatIds.length ? [authMe.user.societyId, body.billingPeriodId, flatIds] : [authMe.user.societyId, body.billingPeriodId],
     )
@@ -374,10 +377,6 @@ export default defineEventHandler(async (event) => {
 
     const today = todayDate()
     const updatePayload: DueUpdatePayload[] = []
-    const paymentEventsByDueId = await getVerifiedDuePaymentEvents(
-      client,
-      dueRows.map((due) => due.id),
-    )
 
     for (const due of dueRows) {
       const coverageSummary = coverageSummaryByFlatId.get(due.flat_id)
@@ -415,10 +414,8 @@ export default defineEventHandler(async (event) => {
           baseAmount: nextBaseAmount,
           paidAmount,
           waivedAmount,
-          storedStatus: ['PAID', 'PARTIALLY_PAID', 'OPEN', 'OVERDUE'].includes(due.status)
-            ? 'OPEN'
-            : due.status,
-          paymentEvents: paymentEventsByDueId.get(due.id) ?? [],
+          storedStatus: due.status,
+          paymentEvents: [],
         },
         today,
         settings.graceDays,
@@ -431,7 +428,6 @@ export default defineEventHandler(async (event) => {
         lateFeeAmount: computed.lateFeeAmount,
         totalAmount: computed.totalAmount,
         balanceAmount: computed.balanceAmount,
-        status: computed.status,
         arrangementId: due.arrangement_id,
         lateFeeStartsOn,
         chargeBreakdown: breakdownResult.breakdown,
@@ -447,7 +443,6 @@ export default defineEventHandler(async (event) => {
             late_fee_amount = payload.late_fee_amount,
             total_amount = payload.total_amount,
             balance_amount = payload.balance_amount,
-            status = payload.status::due_status,
             cam_payment_arrangement_id = payload.arrangement_id,
             late_fee_starts_on = payload.late_fee_starts_on,
             charge_breakdown = payload.charge_breakdown,
@@ -458,13 +453,16 @@ export default defineEventHandler(async (event) => {
             late_fee_amount numeric,
             total_amount numeric,
             balance_amount numeric,
-            status text,
             arrangement_id uuid,
             late_fee_starts_on date,
             charge_breakdown jsonb
           )
           where md.id = payload.due_id
             and md.society_id = $2
+            and md.billing_period_id = $3
+            and md.status = 'DRAFT'
+            and md.paid_amount = 0
+            and md.waived_amount = 0
         `,
         [
           JSON.stringify(updatePayload.map((due) => ({
@@ -473,38 +471,15 @@ export default defineEventHandler(async (event) => {
             late_fee_amount: due.lateFeeAmount,
             total_amount: due.totalAmount,
             balance_amount: due.balanceAmount,
-            status: due.status,
             arrangement_id: due.arrangementId,
             late_fee_starts_on: due.lateFeeStartsOn,
             charge_breakdown: due.chargeBreakdown,
           }))),
           authMe.user.societyId,
+          period.id,
         ],
       )
     }
-
-    const dueIdsToRecomputeAccess = updatePayload.map((due) => due.dueId)
-    const affectedUsers = dueIdsToRecomputeAccess.length
-      ? await client.query<{ user_id: string; billing_period_id: string }>(
-          `
-            select distinct fr.user_id, md.billing_period_id
-            from maintenance_dues md
-            inner join flat_residents fr on fr.flat_id = md.flat_id
-            where md.id = any($1::uuid[])
-              and md.society_id = $2
-              and fr.is_active = true
-          `,
-          [dueIdsToRecomputeAccess, authMe.user.societyId],
-        )
-      : { rows: [] as Array<{ user_id: string; billing_period_id: string }> }
-
-    const accessResult = await recomputeUserAccessForPairs(
-      client,
-      affectedUsers.rows.map((user) => ({
-        userId: user.user_id,
-        billingPeriodId: user.billing_period_id,
-      })),
-    )
 
     await writeMasterAudit({
       client,
@@ -525,8 +500,8 @@ export default defineEventHandler(async (event) => {
         billingPeriodLabel: period.label,
         requestedDueCount: dueRows.length,
         recalculatedDueCount: updatePayload.length,
-        accessRecomputed: accessResult.recomputed,
-        accessRevoked: accessResult.revoked,
+        accessRecomputed: 0,
+        accessRevoked: 0,
       },
       relatedEntities: [{ entityTable: 'billing_periods', entityId: period.id, entityLabel: period.label }],
     })
@@ -538,8 +513,8 @@ export default defineEventHandler(async (event) => {
       billingPeriodLabel: period.label,
       requested: dueRows.length,
       recalculated: updatePayload.length,
-      accessRecomputed: accessResult.recomputed,
-      accessRevoked: accessResult.revoked,
+      accessRecomputed: 0,
+      accessRevoked: 0,
     })
   } catch (error) {
     await client.query('rollback')

@@ -20,6 +20,7 @@ type BillingPeriodRow = {
   created_at: string
   updated_at: string
   due_count: string
+  draft_due_count: string
   paid_due_count: string
   unpaid_due_count: string
 }
@@ -86,6 +87,7 @@ export default defineEventHandler(async (event) => {
           bp.created_at::text,
           bp.updated_at::text,
           count(md.id)::text as due_count,
+          count(*) filter (where md.status = 'DRAFT' and md.paid_amount = 0 and md.waived_amount = 0)::text as draft_due_count,
           count(*) filter (where md.status = 'PAID')::text as paid_due_count,
           count(*) filter (where md.status in ('OPEN', 'PARTIALLY_PAID', 'OVERDUE'))::text as unpaid_due_count
         from billing_periods bp

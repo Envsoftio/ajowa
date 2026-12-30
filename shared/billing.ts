@@ -8,7 +8,14 @@ export const roundAreaRateChargeAmount = (
   areaSqFt: number,
   ratePerSqFt: number,
   cycleMultiplier = 1,
-) => Math.ceil(areaSqFt * ratePerSqFt) * Math.max(1, cycleMultiplier)
+) => {
+  // Match area_sq_ft (2 decimals) and rate_per_sq_ft (4 decimals) so a
+  // floating-point residue cannot push a whole monthly charge up by ₹1.
+  const areaHundredths = Math.round(areaSqFt * 100)
+  const rateTenThousandths = Math.round(ratePerSqFt * 10_000)
+  const monthlyRupees = Math.ceil((areaHundredths * rateTenThousandths) / 1_000_000)
+  return monthlyRupees * Math.max(1, cycleMultiplier)
+}
 
 export const isDgDueDateAfterPeriod = (periodEndDate: string, dueDate: string) =>
   dueDate > periodEndDate

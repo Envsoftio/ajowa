@@ -2264,86 +2264,51 @@ const generateDues = async () => {
   }
 }
 
+const camDraftGroups = computed(() =>
+  camRunGroups.value.flatMap((group) => {
+    const period = periods.value.find(
+      (item) =>
+        item.chargeType === periodChargeType.value &&
+        item.startDate === group.period.startDate &&
+        item.endDate === group.period.endDate &&
+        !item.isLocked &&
+        (item.draftDueCount ?? 0) > 0,
+    )
+    return period ? [{ period, entries: group.entries }] : []
+  }),
+)
+
 const recomputeCamDues = async () => {
   if (!props.camRunFlow) return
-
-  const groups = [...camRunGroups.value]
-  if (groups.length === 0) {
-    toast.add({
-      severity: 'warn',
-      summary: 'Apply defaults first',
-      detail: 'Apply the CAM rate before recomputing generated CAM dues.',
-      life: 10000,
-    })
-    return
-  }
-
-  for (const entry of chargeEntries.value) {
-    recalculateCharge(entry)
-  }
 
   recomputingCamDues.value = true
 
   try {
-    let requested = 0
     let recalculated = 0
-    let accessRecomputed = 0
-    let accessRevoked = 0
-    const missingPeriods: string[] = []
 
-    for (const group of groups) {
-      const period = periods.value.find(
-        (item) =>
-          item.chargeType === periodChargeType.value &&
-          item.startDate === group.period.startDate &&
-          item.endDate === group.period.endDate,
-      )
-
-      if (!period) {
-        missingPeriods.push(group.period.label)
-        continue
-      }
-
+    for (const group of camDraftGroups.value) {
       const response = await api<CamRecomputeResponse>(
         '/api/admin/billing/dues/recompute-cam',
         {
           method: 'POST',
           showErrorToast: false,
           body: {
-            billingPeriodId: period.id,
+            billingPeriodId: group.period.id,
             flatIds: group.entries.map((entry) => entry.flatId),
           },
         },
       )
 
-      requested += response.data.requested
       recalculated += response.data.recalculated
-      accessRecomputed += response.data.accessRecomputed
-      accessRevoked += response.data.accessRevoked
     }
 
     await refreshPeriods()
     await loadVariableCharges()
 
     toast.add({
-      severity: missingPeriods.length > 0 ? 'warn' : 'success',
-      summary: 'CAM dues recomputed',
-      detail:
-        [
-          `${recalculated} recalculated`,
-          `${requested} checked`,
-          accessRecomputed > 0
-            ? `${accessRecomputed} access record${accessRecomputed === 1 ? '' : 's'} refreshed`
-            : '',
-          accessRevoked > 0
-            ? `${accessRevoked} access record${accessRevoked === 1 ? '' : 's'} revoked`
-            : '',
-          missingPeriods.length > 0
-            ? `${missingPeriods.length} period${missingPeriods.length === 1 ? '' : 's'} not found`
-            : '',
-        ]
-          .filter(Boolean)
-          .join(', ') + '.',
+      severity: 'success',
+      summary: 'CAM drafts recomputed',
+      detail: `${recalculated} recalculated. Issued bills are unchanged.`,
       life: 12000,
     })
   } catch (error) {
@@ -2352,7 +2317,7 @@ const recomputeCamDues = async () => {
       summary: 'CAM recompute failed',
       detail: getApiErrorMessage(
         error,
-        'CAM dues could not be recomputed. Please check the period and try again.',
+        'CAM drafts could not be recomputed. Please check the period and try again.',
       ),
       life: 15000,
     })
@@ -2465,8 +2430,8 @@ watch(
             @click="downloadLastGeneratedBillPdfs"
           />
           <Button
-            v-if="camRunFlow"
-            label="Recompute CAM dues"
+            v-if="camRunFlow && camDraftGroups.length"
+            label="Recompute CAM drafts"
             icon="pi pi-refresh"
             severity="secondary"
             outlined
@@ -2767,8 +2732,8 @@ watch(
             to="/admin/billing/cam-advance"
           />
           <Button
-            v-if="camRunFlow"
-            label="Recompute CAM dues"
+            v-if="camRunFlow && camDraftGroups.length"
+            label="Recompute CAM drafts"
             icon="pi pi-refresh"
             severity="secondary"
             outlined
@@ -3213,9 +3178,8 @@ watch(
         </div>
 
         <Message severity="info">
-          CAM bills will be grouped internally by cycle. Monthly flats get a
-          monthly period, quarterly flats get a 3 month period, and yearly
-          advance flats get a 12 month period.
+          Each flat is billed for its selected cycle. Only new bills use the
+          amounts shown here. Previously issued bills keep their original amounts.
         </Message>
 
         <section v-if="mode !== 'DG'" class="billing-delivery-panel">

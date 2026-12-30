@@ -551,6 +551,7 @@ export const mapRowToBillingPeriod = <
     created_at: string
     updated_at: string
     due_count?: string
+    draft_due_count?: string
     paid_due_count?: string
     unpaid_due_count?: string
   },
@@ -576,6 +577,10 @@ export const mapRowToBillingPeriod = <
 
   if (row.due_count != null) {
     result.dueCount = Number(row.due_count)
+  }
+
+  if (row.draft_due_count != null) {
+    result.draftDueCount = Number(row.draft_due_count)
   }
 
   if (row.paid_due_count != null) {

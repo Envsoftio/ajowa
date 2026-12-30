@@ -25,6 +25,19 @@ test('T1-202 quarterly CAM matches three rounded monthly bills', () => {
   assert.equal(quarterly.amount, 3 * monthly.amount)
 })
 
+test('exact monthly totals stay whole while genuine fractional rupees round up', () => {
+  const quarterlyAmount = (area, ratePerSqFt) =>
+    resolveChargeBreakdown([{ ...cam, ratePerSqFt }], [], [], 'standard', 'flat', area, {
+      cycleMultiplier: 3,
+    })[0].amount
+
+  // In floating point, 1000 * 4.03 is 4030.0000000000005.
+  assert.equal(quarterlyAmount(1000, 4.03), 4030 * 3)
+  assert.equal(quarterlyAmount(1000, 4.0301), 4031 * 3)
+  assert.equal(quarterlyAmount(1000.01, 4.03), 4031 * 3)
+  assert.equal(quarterlyAmount(10000.01, 0.0001), 2 * 3)
+})
+
 test('flat-specific cycles round even small monthly fractions up and preserve fixed charges', () => {
   const dg = { label: 'DG Set', chargeType: 'DG_SET', calculationMethod: 'FIXED', amount: 123.45 }
   const overrides = new Map([['flat', [{ ...cam, cycleMultiplier: 3 }, dg]]])
