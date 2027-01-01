@@ -1,3 +1,5 @@
+import type { MaintenanceDue } from '../types/domain'
+
 export type DgBalanceSummaryAmounts = {
   principalAmount: number
   interestAmount: number
@@ -25,6 +27,25 @@ export type DgDueStatementSummary = {
 
 const money = (value: number) =>
   Math.round((Number.isFinite(value) ? value : 0) * 100) / 100
+
+type DgPaymentDue = Pick<
+  MaintenanceDue,
+  'id' | 'billingPeriodChargeType' | 'balanceAmount' | 'previousDgBalanceAmount' | 'status'
+>
+
+// The allocator includes prior DG dues automatically. The server's balance also
+// covers opening balances and earlier bills missing from the current list page.
+export const getDgPaymentSelection = (current: DgPaymentDue) => {
+  if (
+    current.billingPeriodChargeType !== 'DG_SET' ||
+    !['OPEN', 'OVERDUE', 'PARTIALLY_PAID'].includes(current.status) ||
+    current.balanceAmount <= 0
+  ) return { dueIds: [], amount: 0 }
+  return {
+    dueIds: [current.id],
+    amount: money(current.balanceAmount + (current.previousDgBalanceAmount ?? 0)),
+  }
+}
 
 export const buildDgBalanceSummary = (
   input: Omit<DgBalanceSummaryAmounts, 'netPositionAmount'>,

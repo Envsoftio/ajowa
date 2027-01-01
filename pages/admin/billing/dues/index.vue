@@ -383,6 +383,7 @@ const getRecordPaymentRoute = (due: MaintenanceDue) => {
       flatId: due.flatId,
       dueId: due.id,
       billingPeriodId: due.billingPeriodId,
+      chargeType: isDg ? 'DG_SET' : undefined,
       amount: String(isDg ? combinedPayable : due.balanceAmount),
       isDgCombined: isDg && previousOutstanding > 0 ? 'true' : undefined,
     },

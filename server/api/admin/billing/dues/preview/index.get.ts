@@ -8,6 +8,7 @@ import {
   applyCamAdvanceCoverageToChargeBreakdown,
   getBillingCycleLabel,
   getBillingCycleMultiplier,
+  getConfiguredChargeItems,
   summarizeCamAdvanceCoverage,
   type CamAdvanceCoverageRange,
   hasUnresolvedAreaRateCharge,
@@ -218,16 +219,7 @@ export const createDueGenerationPreview = async (
   const periodFlatCharges = new Map<string, ChargeBreakdownItem[]>()
 
   for (const charge of chargesResult.rows) {
-    const fallbackRate = charge.rate_per_sq_ft ? Number(charge.rate_per_sq_ft) : Number(charge.amount)
-    const items = (Array.isArray(charge.charge_breakdown) && charge.charge_breakdown.length > 0
-      ? charge.charge_breakdown
-      : [{ label: charge.charge_name, amount: Number(charge.amount) }]
-    ).map((item) => ({
-      ...item,
-      calculationMethod: charge.calculation_method,
-      amount: charge.calculation_method === 'AREA_RATE' ? fallbackRate : Number(item.amount),
-      ...(charge.calculation_method === 'AREA_RATE' ? { ratePerSqFt: fallbackRate } : {}),
-    }))
+    const items = getConfiguredChargeItems(charge)
 
     const isPeriodCharge = charge.billing_period_id === period.id
     if (charge.scope === 'SOCIETY_DEFAULT') {

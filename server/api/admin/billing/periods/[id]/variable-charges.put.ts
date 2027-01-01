@@ -8,7 +8,12 @@ import {
   writeMasterAudit,
 } from '~/server/utils/master-data'
 import { AppError } from '~/server/utils/errors'
-import { roundAreaRateChargeAmount } from '~/shared/billing'
+import {
+  getMeterConsumption,
+  isDgMeterCharge,
+  roundAreaRateChargeAmount,
+  roundMonthlyRateCharge,
+} from '~/shared/billing'
 import type { ChargeBreakdownItem } from '~/types/domain'
 
 const variableChargesSchema = z.object({
@@ -83,22 +88,18 @@ const normalizeOptionalNumber = (value: number | null | undefined) => {
 }
 
 const inferVariableChargeType = (
-  body: Pick<VariableChargesInput, 'chargeName' | 'chargeType'>,
+  body: Pick<VariableChargesInput, 'chargeName' | 'chargeType' | 'source' | 'chargeLabel'>,
 ): NonNullable<ChargeBreakdownItem['chargeType']> => {
   if (body.chargeType) return body.chargeType
   if (/^cam(?:\s+charges?)?$/i.test(body.chargeName.trim())) return 'CAM'
-  if (
-    /\b(dg\s*set|dgset|generator|power\s*back\s*up|power\s*backup)\b/i.test(
-      body.chargeName,
-    )
-  ) {
+  if (isDgMeterCharge({ chargeName: body.chargeName, source: body.source ?? null, label: body.chargeLabel ?? null })) {
     return 'DG_SET'
   }
 
   return 'OTHER'
 }
 
-const buildVariableChargeConfig = (
+export const buildVariableChargeConfig = (
   body: VariableChargesInput,
 ): VariableChargeConfig => {
   const chargeType = inferVariableChargeType(body)
@@ -121,7 +122,7 @@ const buildVariableChargeConfig = (
   }
 }
 
-const normalizeVariableChargeEntry = (
+export const normalizeVariableChargeEntry = (
   entry: VariableChargesInput['entries'][number],
   config: VariableChargeConfig,
   chargeName: string,
@@ -145,7 +146,9 @@ const normalizeVariableChargeEntry = (
 
   const consumedUnits =
     openingReading != null && closingReading != null
-      ? roundVariableChargeMoney(closingReading - openingReading)
+      ? config.chargeType === 'DG_SET'
+        ? getMeterConsumption(openingReading, closingReading)
+        : roundVariableChargeMoney(closingReading - openingReading)
       : normalizeOptionalNumber(entry.consumedUnits)
   const ratePerUnit = normalizeOptionalNumber(entry.ratePerUnit)
   const cycleMultiplier = normalizeOptionalNumber(entry.cycleMultiplier)
@@ -156,7 +159,9 @@ const normalizeVariableChargeEntry = (
     ratePerSqFt != null
       ? roundAreaRateChargeAmount(areaSqFt, ratePerSqFt, cycleMultiplier ?? 1)
       : consumedUnits != null && ratePerUnit != null
-        ? consumedUnits * ratePerUnit
+        ? config.chargeType === 'DG_SET'
+          ? roundMonthlyRateCharge(consumedUnits, ratePerUnit)
+          : consumedUnits * ratePerUnit
         : (normalizeOptionalNumber(entry.amount) ?? 0)
 
   return {
@@ -182,7 +187,7 @@ const normalizeVariableChargeEntry = (
   }
 }
 
-const buildVariableChargeBreakdown = (
+export const buildVariableChargeBreakdown = (
   entry: NormalizedVariableChargeEntry,
   config: VariableChargeConfig,
 ): ChargeBreakdownItem[] => {

@@ -1,7 +1,13 @@
 import * as QRCode from 'qrcode'
 import { z } from 'zod'
 import type { Pool, PoolClient } from 'pg'
-import { BILL_NOTIFICATION_REQUEST_BATCH_SIZE, roundAreaRateChargeAmount } from '~/shared/billing'
+import {
+  BILL_NOTIFICATION_REQUEST_BATCH_SIZE,
+  getMeterConsumption,
+  isDgLabel,
+  resolveDgMeterCharge,
+  roundAreaRateChargeAmount,
+} from '~/shared/billing'
 import type { ChargeBreakdownItem } from '~/types/domain'
 import { AppError } from './errors'
 import { camAdvanceCoverageLateralSql } from './cam-advance'
@@ -632,6 +638,30 @@ const readFlatOverrideCharges = (
     ? lookup.find((entry) => entry.flatId === flatId)?.charges
     : lookup.get(flatId)
 
+// Keep legacy meter classification identical in the preview and the generated invoice.
+export const getConfiguredChargeItems = (row: {
+  charge_name: string
+  amount: string
+  charge_breakdown: ChargeBreakdownItem[]
+  calculation_method: 'FIXED' | 'AREA_RATE'
+  rate_per_sq_ft: string | null
+}): ChargeBreakdownItem[] => {
+  const items = Array.isArray(row.charge_breakdown) && row.charge_breakdown.length
+    ? row.charge_breakdown
+    : [{ label: row.charge_name, amount: Number(row.amount) }]
+  const rate = Number(row.rate_per_sq_ft ?? row.amount)
+  return items.map((item) => {
+    const charge = { ...item, calculationMethod: row.calculation_method }
+    if (row.calculation_method === 'AREA_RATE') {
+      return { ...charge, amount: rate, ratePerSqFt: rate }
+    }
+    if (!charge.chargeType && charge.ratePerUnit != null && isDgLabel(row.charge_name)) {
+      charge.chargeType = 'DG_SET'
+    }
+    return { ...charge, amount: Number(item.amount) }
+  })
+}
+
 export const resolveChargeBreakdown = (
   defaultCharges: ChargeBreakdownItem[],
   flatTypeCharges: FlatTypeChargeLookup,
@@ -661,7 +691,9 @@ export const materializeChargeBreakdown = (
 ): ChargeBreakdownItem[] =>
   charges.map((charge) => {
     if (charge.calculationMethod !== 'AREA_RATE') {
-      return { ...charge }
+      // Previously saved DG readings can still have a fractional amount.
+      // Consumption already spans the meter period, so never multiply it by months.
+      return { ...charge, ...resolveDgMeterCharge(charge) }
     }
 
     const ratePerSqFt = charge.ratePerSqFt ?? charge.amount
@@ -700,8 +732,7 @@ export const isCamCharge = (charge: ChargeBreakdownItem) =>
   /^cam(?:\s+charges?)?$/i.test(charge.label.trim())
 
 export const isDgSetCharge = (charge: ChargeBreakdownItem) =>
-  charge.chargeType === 'DG_SET' ||
-  /\b(dg\s*set|dgset|generator|power\s*back\s*up|power\s*backup)\b/i.test(charge.label)
+  charge.chargeType === 'DG_SET' || isDgLabel(charge.label)
 
 export type BillingMonthSegment = {
   startDate: string
@@ -1835,7 +1866,7 @@ const buildMaintenanceBillFileName = (row: MaintenanceBillDueRow, charges: Charg
   return sanitizeBillFileSegment(`${flatCode}_${periodCode}_${billType}`).toUpperCase()
 }
 
-const buildUpiPaymentPayload = (row: MaintenanceBillDueRow, amount: number, billNumber: string) => {
+export const buildUpiPaymentPayload = (row: MaintenanceBillDueRow, amount: number, billNumber: string) => {
   if (!row.upi_id) return null
 
   const params = new URLSearchParams({
@@ -2717,7 +2748,7 @@ export const generateMaintenanceBillPdf = async (
     const closingReading = primaryCharge.closingReading ?? null
     const consumedUnits = primaryCharge.consumedUnits
       ?? (openingReading != null && closingReading != null
-        ? Math.max(0, closingReading - openingReading)
+        ? Math.max(0, getMeterConsumption(openingReading, closingReading))
         : null)
     const ratePerUnit = primaryCharge.ratePerUnit
       ?? (consumedUnits && consumedUnits > 0 ? roundBillMoney(dgAmount / consumedUnits) : null)
@@ -2754,14 +2785,14 @@ export const generateMaintenanceBillPdf = async (
     const previousDgOutstandingAmount = dgAmounts.previousOutstandingAmount
     const dgNetPayable = dgAmounts.netPayable
     const tariffRateLabel = primaryCharge.tariffRateLabel
-      ?? (ratePerUnit != null ? `Rs.${formatBillPlainNumber(ratePerUnit)}/Unit` : '-')
+      ?? (ratePerUnit != null ? `Rs.${ratePerUnit}/Unit` : '-')
     const qrPayload = buildUpiPaymentPayload(due, dgNetPayable, bill.dgBillNumber)
     const qrImage = uploadedPaymentQrImage ?? (qrPayload
       ? await QRCode.toDataURL(qrPayload, { margin: 1, width: 180 })
       : null)
 
     const optionalNumber = (value: number | null | undefined) =>
-      value == null ? '-' : formatBillPlainNumber(value)
+      value == null ? '-' : value.toLocaleString('en-IN', { maximumFractionDigits: 12 })
 
     const bankDetails = societyBankAccounts.length > 0
       ? societyBankAccounts

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { getDgPaymentSelection } from '~/shared/dg-balance'
 import type {
   BankAccount,
   BillingPeriodChargeType,
@@ -110,7 +111,9 @@ const form = reactive({
   flatId: initialFlatId,
   chargeType: initialChargeType,
   payerUserId: '',
-  amount: getQueryAmount(route.query.amount),
+  amount: initialChargeType === 'DG_SET' && (initialDueId || initialBillingPeriodId) && !isOfflineReplacement
+    ? ''
+    : getQueryAmount(route.query.amount),
   paymentDate: todayDate(),
   mode: 'UPI',
   transferKind: '',
@@ -347,6 +350,7 @@ const applyRouteDuePrefill = () => {
 
   if (!matchingDue) {
     form.selectedDueIds = []
+    if (initialChargeType === 'DG_SET' && !isOfflineReplacement) form.amount = ''
     routeDuePrefillApplied.value = true
     return
   }
@@ -357,16 +361,10 @@ const applyRouteDuePrefill = () => {
   form.advanceCreditScope = matchingChargeType
 
   if (matchingDue.billingPeriodChargeType === 'DG_SET') {
-    const openDgDues = eligibleOpenDues.value.filter(
-      (due) => due.billingPeriodChargeType === 'DG_SET' && due.balanceAmount > 0,
-    )
-    form.selectedDueIds = openDgDues.map((due) => due.id)
-    const combinedPayable = openDgDues.reduce(
-      (sum, due) => sum + Number(due.balanceAmount),
-      0,
-    )
-    if (combinedPayable > 0 && (!form.amount || route.query.isDgCombined === 'true')) {
-      form.amount = String(combinedPayable)
+    const selection = getDgPaymentSelection(matchingDue)
+    form.selectedDueIds = selection.dueIds
+    if (!isOfflineReplacement || !form.amount) {
+      form.amount = selection.amount > 0 ? String(selection.amount) : ''
     }
   } else {
     form.selectedDueIds = [matchingDue.id]

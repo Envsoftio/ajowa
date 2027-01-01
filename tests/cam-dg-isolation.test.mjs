@@ -38,8 +38,15 @@ test('locks the established CAM calculator and CAM PDF section', async () => {
       '  const buildMaintenanceInvoiceSection =',
       '  const buildDgBillNoticeSection =',
     )),
-    'c458f701678d5ea27b7f485b2cde9c970c4337319e922f228acd4e13e0c741a4',
+    // Includes the payment QR layout introduced in 4964ef8 and b6913d3.
+    '63bdbbffd20915d0e070afa41bb3075a05443d7657a58faaa150654facb1d667',
   )
+})
+
+test('generated UPI QR codes use each bill section’s own payable amount', async () => {
+  const source = await readSource('../server/utils/billing.ts')
+  assert.match(source, /buildUpiPaymentPayload\(due, invoiceTotal, bill\.maintenanceBillNumber\)/)
+  assert.match(source, /buildUpiPaymentPayload\(due, dgNetPayable, bill\.dgBillNumber\)/)
 })
 
 test('keeps prior CAM and DG balances in separate PDF buckets', async () => {

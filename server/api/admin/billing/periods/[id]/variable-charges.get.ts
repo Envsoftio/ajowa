@@ -8,6 +8,7 @@ import { AppError } from '~/server/utils/errors'
 import { camAdvanceCoverageLateralSql } from '~/server/utils/cam-advance'
 import { setEventHeader } from '~/server/utils/http-event'
 import { createPdfBuffer } from '~/server/utils/pdf'
+import { resolveDgMeterCharge } from '~/shared/billing'
 
 const querySchema = z.object({
   chargeName: z.string().trim().min(1).max(80).optional().default('DG Set'),
@@ -17,6 +18,9 @@ const querySchema = z.object({
 })
 
 type FlatChargeRow = {
+  issued_amount: string | null
+  payable_due_id: string | null
+  charge_name: string | null
   flat_id: string
   flat_number: string
   block_name: string
@@ -33,6 +37,7 @@ type FlatChargeRow = {
 
 type VariableChargeEntry = {
   flatId: string
+  payableDueId: string | null
   flatNumber: string
   blockName: string
   unitType: string
@@ -125,7 +130,7 @@ const formatNumber = (value: number | null | undefined) =>
   value == null
     ? ''
     : new Intl.NumberFormat('en-IN', {
-        maximumFractionDigits: 2,
+        maximumFractionDigits: 12,
       }).format(value)
 
 const buildWorkbookRow = (entry: VariableChargeEntry) => ({
@@ -362,9 +367,27 @@ const buildVariableChargesPdf = async (
 
 const mapChargeRow = (row: FlatChargeRow): VariableChargeEntry => {
   const metadata = getChargeMetadata(row.charge_breakdown)
+  const openingReading = readNumber(metadata, 'openingReading')
+  const closingReading = readNumber(metadata, 'closingReading')
+  const consumedUnits = readNumber(metadata, 'consumedUnits')
+  const ratePerUnit = readNumber(metadata, 'ratePerUnit')
+  const savedAmount = row.amount == null ? readNumber(metadata, 'amount') : Number(row.amount)
+  const meter = row.issued_amount == null
+    ? resolveDgMeterCharge({
+        label: readString(metadata, 'label'),
+        chargeName: row.charge_name,
+        chargeType: readString(metadata, 'chargeType'),
+        source: readString(metadata, 'source'),
+        openingReading,
+        closingReading,
+        consumedUnits,
+        ratePerUnit,
+      })
+    : null
 
   return {
     flatId: row.flat_id,
+    payableDueId: row.payable_due_id,
     flatNumber: row.flat_number,
     blockName: row.block_name,
     unitType: row.unit_type,
@@ -376,21 +399,86 @@ const mapChargeRow = (row: FlatChargeRow): VariableChargeEntry => {
     camAdvanceNote: row.cam_advance_note,
     camAdvanceUpdatedAt: row.cam_advance_updated_at,
     meterNo: readString(metadata, 'meterNo'),
-    openingReading: readNumber(metadata, 'openingReading'),
-    closingReading: readNumber(metadata, 'closingReading'),
-    consumedUnits: readNumber(metadata, 'consumedUnits'),
-    ratePerUnit: readNumber(metadata, 'ratePerUnit'),
+    openingReading,
+    closingReading,
+    consumedUnits: meter?.consumedUnits ?? consumedUnits,
+    ratePerUnit,
     ratePerSqFt:
       readNumber(metadata, 'ratePerSqFt') ??
       (row.rate_per_sq_ft == null ? null : Number(row.rate_per_sq_ft)),
     connectionLoad: readString(metadata, 'connectionLoad'),
     previousOutstanding: readNumber(metadata, 'previousOutstanding'),
-    interestAmount: readNumber(metadata, 'interestAmount'),
+    interestAmount: row.issued_amount != null || meter ? 0 : readNumber(metadata, 'interestAmount'),
     cycleMultiplier: readNumber(metadata, 'cycleMultiplier'),
     cycleLabel: readString(metadata, 'cycleLabel'),
-    amount:
-      row.amount == null ? readNumber(metadata, 'amount') : Number(row.amount),
+    amount: row.issued_amount == null ? (meter?.amount ?? savedAmount) : Number(row.issued_amount),
   }
+}
+
+export const loadVariableChargeEntries = async (
+  pool: Pick<ReturnType<typeof getDatabasePool>, 'query'>,
+  societyId: string,
+  periodId: string,
+  chargeName: string,
+  search?: string,
+) => {
+  const result = await pool.query<FlatChargeRow>(
+    `
+      select
+        md.base_amount::text as issued_amount,
+        case when md.status in ('OPEN','OVERDUE','PARTIALLY_PAID') and md.balance_amount > 0
+          then md.id end as payable_due_id,
+        mc.charge_name,
+        f.id as flat_id,
+        f.flat_number,
+        b.name as block_name,
+        f.unit_type,
+        f.area_sq_ft::text as area_sq_ft,
+        coverage.covered_from::text as cam_advance_covered_from,
+        coverage.covered_until::text as cam_advance_paid_until,
+        coverage.notes as cam_advance_note,
+        f.cam_advance_updated_at::text as cam_advance_updated_at,
+        mc.amount::text,
+        mc.rate_per_sq_ft::text,
+        mc.charge_breakdown
+      from flats f
+      inner join blocks b on b.id = f.block_id
+      inner join billing_periods bp on bp.id = $2 and bp.society_id = f.society_id
+      left join maintenance_dues md
+        on bp.charge_type = 'DG_SET'
+       and md.society_id = f.society_id
+       and md.billing_period_id = bp.id
+       and md.flat_id = f.id
+       and md.origin = 'GENERATED_BILL'
+       and md.status <> 'DRAFT'
+      left join lateral (
+        ${camAdvanceCoverageLateralSql('f', 'bp')}
+      ) coverage on true
+      left join maintenance_charges mc
+        on mc.society_id = f.society_id
+       and mc.billing_period_id = $2
+       and mc.scope = 'FLAT'
+       and mc.flat_id = f.id
+       and mc.charge_name = $3
+       and mc.is_active = true
+      where f.society_id = $1
+        and f.is_active = true
+        and ($4::text is null or position(lower($4::text) in lower(concat_ws(' ', b.name, f.flat_number, f.unit_type))) > 0)
+      order by
+        b.sort_order asc,
+        b.name asc,
+        nullif(regexp_replace(coalesce(f.floor_label, ''), '\\D', '', 'g'), '')::integer asc nulls last,
+        nullif(regexp_replace(f.flat_number, '\\D', '', 'g'), '')::integer asc nulls last,
+        f.flat_number asc
+    `,
+    [
+      societyId,
+      periodId,
+      chargeName,
+      search || null,
+    ],
+  )
+  return result.rows.map(mapChargeRow)
 }
 
 export default defineEventHandler(async (event) => {
@@ -424,52 +512,9 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const result = await pool.query<FlatChargeRow>(
-    `
-      select
-        f.id as flat_id,
-        f.flat_number,
-        b.name as block_name,
-        f.unit_type,
-        f.area_sq_ft::text as area_sq_ft,
-        coverage.covered_from::text as cam_advance_covered_from,
-        coverage.covered_until::text as cam_advance_paid_until,
-        coverage.notes as cam_advance_note,
-        f.cam_advance_updated_at::text as cam_advance_updated_at,
-        mc.amount::text,
-        mc.rate_per_sq_ft::text,
-        mc.charge_breakdown
-      from flats f
-      inner join blocks b on b.id = f.block_id
-      inner join billing_periods bp on bp.id = $2 and bp.society_id = f.society_id
-      left join lateral (
-        ${camAdvanceCoverageLateralSql('f', 'bp')}
-      ) coverage on true
-      left join maintenance_charges mc
-        on mc.society_id = f.society_id
-       and mc.billing_period_id = $2
-       and mc.scope = 'FLAT'
-       and mc.flat_id = f.id
-       and mc.charge_name = $3
-       and mc.is_active = true
-      where f.society_id = $1
-        and f.is_active = true
-        and ($4::text is null or position(lower($4::text) in lower(concat_ws(' ', b.name, f.flat_number, f.unit_type))) > 0)
-      order by
-        b.sort_order asc,
-        b.name asc,
-        nullif(regexp_replace(coalesce(f.floor_label, ''), '\\D', '', 'g'), '')::integer asc nulls last,
-        nullif(regexp_replace(f.flat_number, '\\D', '', 'g'), '')::integer asc nulls last,
-        f.flat_number asc
-    `,
-    [
-      authMe.user.societyId,
-      periodId,
-      query.chargeName,
-      query.search || null,
-    ],
+  const items = await loadVariableChargeEntries(
+    pool, authMe.user.societyId, periodId, query.chargeName, query.search,
   )
-  const items = result.rows.map(mapChargeRow)
   const exportFormat = getExportFormat(query)
 
   if (exportFormat === 'pdf') {

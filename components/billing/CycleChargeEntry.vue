@@ -3,8 +3,10 @@ import {
   BILL_NOTIFICATION_REQUEST_BATCH_SIZE,
   CAM_DUE_GENERATION_BATCH_SIZE,
   DG_DUE_GENERATION_BATCH_SIZE,
+  getMeterConsumption,
   isDgDueDateAfterPeriod,
   roundAreaRateChargeAmount,
+  roundMonthlyRateCharge,
   runBillingBatchWithRetry,
   runBillingFlatBatchWithRecovery,
 } from '~/shared/billing'
@@ -57,6 +59,7 @@ type FlatListResponse = {
 
 type VariableChargeEntry = {
   flatId: string
+  payableDueId?: string | null
   flatNumber: string
   blockName: string
   unitType: string
@@ -205,12 +208,13 @@ const formatMoney = (value: number) =>
   new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(value)
 
 const formatNumber = (value: number) =>
   new Intl.NumberFormat('en-IN', {
-    maximumFractionDigits: 2,
+    maximumFractionDigits: props.mode === 'DG' ? 12 : 2,
   }).format(value)
 
 const formatUnit = (count: number, singular: string, plural = `${singular}s`) =>
@@ -1141,6 +1145,17 @@ const isCamAdvanceCoveredForEntry = (
 }
 
 const getRecordPaymentRoute = (entry: VariableChargeEntry) => {
+  // The payment form loads the live balance, including advances and prior DG dues.
+  if (props.mode === 'DG') {
+    return {
+      path: '/admin/payments/new',
+      query: {
+        flatId: entry.flatId,
+        chargeType: 'DG_SET',
+        dueId: entry.payableDueId ?? undefined,
+      },
+    }
+  }
   const amount = props.camRunFlow
     ? getEntryNetBillableAmount(entry)
     : getEntryConfiguredBillAmount(entry)
@@ -1170,11 +1185,13 @@ const variableChargeExportUrl = (format: 'pdf' | 'xlsx') => {
   return `/api/admin/billing/periods/${selectedPeriod.value.id}/variable-charges?${params.toString()}`
 }
 
-const canRecordPaymentForEntry = (entry: VariableChargeEntry) =>
-  (props.camRunFlow
-    ? getEntryNetBillableAmount(entry)
-    : getEntryConfiguredBillAmount(entry)) > 0 &&
-  Number(getRecordPaymentPeriod(entry)?.dueCount ?? 0) > 0
+const canRecordPaymentForEntry = (entry: VariableChargeEntry) => {
+  if (props.mode === 'DG') return Boolean(entry.payableDueId)
+  return (
+    (props.camRunFlow ? getEntryNetBillableAmount(entry) : getEntryConfiguredBillAmount(entry)) > 0 &&
+    Number(getRecordPaymentPeriod(entry)?.dueCount ?? 0) > 0
+  )
+}
 
 const getRecordPaymentTitle = (entry: VariableChargeEntry) =>
   getRecordPaymentPeriod(entry)
@@ -1253,14 +1270,18 @@ const recalculateCharge = (entry: VariableChargeEntry) => {
       return
     }
 
-    entry.consumedUnits = roundChargeValue(closingReading - openingReading)
+    entry.consumedUnits = props.chargeType === 'DG_SET'
+      ? getMeterConsumption(openingReading, closingReading)
+      : roundChargeValue(closingReading - openingReading)
   }
 
   const units = normalizeChargeNumber(entry.consumedUnits)
   const rate = normalizeChargeNumber(entry.ratePerUnit)
 
   if (units != null && rate != null) {
-    entry.amount = roundChargeValue(units * rate)
+    entry.amount = props.chargeType === 'DG_SET'
+      ? roundMonthlyRateCharge(units, rate)
+      : roundChargeValue(units * rate)
   } else if (!props.allowManualAmount) {
     entry.amount = null
   }
@@ -2214,6 +2235,7 @@ const generateDues = async () => {
       'Refreshing DG Set period totals.',
     )
     await refreshPeriods()
+    await loadVariableCharges()
     completeGenerationProgressStep(
       'refresh-billing-data',
       'Latest DG Set billing data loaded.',
@@ -2626,7 +2648,7 @@ watch(
               {{
                 showAreaRate
                   ? 'CAM is calculated from each flat area, the monthly sq ft rate, and the selected flat cycle.'
-                  : 'Opening and closing readings calculate units automatically. You can also enter direct amounts where applicable.'
+                  : 'Enter meter readings or units used. The monthly DG charge rounds up to the next whole rupee when the amount includes paise.'
               }}
             </p>
             <p v-if="camRunFlow">
@@ -2692,7 +2714,7 @@ watch(
             <InputNumber
               v-model="defaultRatePerUnit"
               :min="0"
-              :max-fraction-digits="2"
+              :max-fraction-digits="12"
               fluid
             />
           </label>
@@ -2836,7 +2858,7 @@ watch(
               <InputNumber
                 v-model="row.openingReading"
                 :min="0"
-                :max-fraction-digits="2"
+                :max-fraction-digits="12"
                 placeholder="0"
                 fluid
                 @update:model-value="recalculateCharge(row)"
@@ -2852,7 +2874,7 @@ watch(
               <InputNumber
                 v-model="row.closingReading"
                 :min="0"
-                :max-fraction-digits="2"
+                :max-fraction-digits="12"
                 placeholder="0"
                 fluid
                 @update:model-value="recalculateCharge(row)"
@@ -2864,7 +2886,7 @@ watch(
               <InputNumber
                 v-model="row.consumedUnits"
                 :min="0"
-                :max-fraction-digits="2"
+                :max-fraction-digits="12"
                 placeholder="0"
                 fluid
                 :disabled="
@@ -2895,7 +2917,7 @@ watch(
               <InputNumber
                 v-model="row.ratePerUnit"
                 :min="0"
-                :max-fraction-digits="2"
+                :max-fraction-digits="12"
                 placeholder="0"
                 fluid
                 @update:model-value="recalculateCharge(row)"

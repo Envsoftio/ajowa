@@ -1,11 +1,76 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { resolveChargeBreakdown } from '../server/utils/billing.ts'
 import {
   getDgBillCurrentChargeLabel,
   resolveBillPdfAmountAllocation,
   resolveDgBillAmountSummary,
   resolveDgBillPreviousReferenceAmount,
 } from '../server/utils/dg-bill-amounts.ts'
+
+test('new DG bills round up metered usage once even with previously saved fractional charges', () => {
+  const reading = {
+    label: 'Power Back Up Charges',
+    source: 'MONTHLY_DG_METER_CHARGE',
+    chargeType: 'DG_SET',
+    calculationMethod: 'FIXED',
+    consumedUnits: 10.01,
+    ratePerUnit: 29,
+    amount: 290.29,
+    previousOutstanding: 19.75,
+  }
+  const [charge] = resolveChargeBreakdown(
+    [], [], [{ flatId: 'flat', charges: [reading] }], 'standard', 'flat', null,
+    { cycleMultiplier: 3 },
+  )
+  assert.deepEqual(charge, { ...reading, amount: 291 })
+  assert.equal(reading.amount, 290.29)
+})
+
+test('metered DG rounds the product without rounding units, balances or unrelated charges', () => {
+  const dg = { label: 'DG Set', chargeType: 'DG_SET', amount: 0 }
+  const fixed = { ...dg, source: 'DG_OPENING_BALANCE', amount: 12.35 }
+  const other = { label: 'Water', chargeType: 'OTHER', consumedUnits: 1.5, ratePerUnit: 5, amount: 7.5 }
+  const charges = resolveChargeBreakdown([
+    { ...dg, consumedUnits: 1.5, ratePerUnit: 29 },
+    { ...dg, consumedUnits: 0.01, ratePerUnit: 0.01 },
+    { ...dg, consumedUnits: 0, ratePerUnit: 29 },
+    { ...dg, consumedUnits: 1000, ratePerUnit: 4.03 },
+    fixed,
+    other,
+  ], [], [], 'standard', 'flat')
+  assert.deepEqual(charges.map((charge) => charge.amount), [44, 1, 0, 4030, 12.35, 7.5])
+})
+
+test('DG uses all supplied decimals, including differences between two meter readings', () => {
+  const dg = { label: 'DG Set', chargeType: 'DG_SET', ratePerUnit: 29, amount: 0 }
+  const charges = resolveChargeBreakdown([
+    { ...dg, consumedUnits: 10.001 },
+    { ...dg, consumedUnits: 0.004 },
+    { ...dg, consumedUnits: 1e-7 },
+    { ...dg, consumedUnits: 10, ratePerUnit: 29.00001 },
+    { ...dg, openingReading: 100.123, closingReading: 110.124, consumedUnits: 10 },
+    { ...dg, openingReading: 0.1, closingReading: 0.4, ratePerUnit: 10 },
+    { ...dg, consumedUnits: 0.03449 },
+  ], [], [], 'standard', 'flat')
+  assert.deepEqual(charges.map((charge) => charge.amount), [291, 1, 1, 291, 291, 3, 2])
+  assert.equal(charges[4].consumedUnits, 10.001)
+})
+
+test('untyped DG readings use legacy labels or source without repricing other charges', () => {
+  const reading = { label: 'DG Set', consumedUnits: 10.01, ratePerUnit: 29, amount: 290.29 }
+  const charges = resolveChargeBreakdown([
+    reading,
+    { ...reading, label: 'Power Back Up Charges' },
+    { ...reading, label: 'Meter', source: 'MONTHLY_DG_METER_CHARGE' },
+    { ...reading, label: 'Water' },
+    { ...reading, chargeType: 'OTHER' },
+    { ...reading, source: 'DG_OPENING_BALANCE' },
+    { ...reading, ratePerUnit: null },
+  ], [], [], 'standard', 'flat')
+  assert.deepEqual(charges.map((charge) => charge.amount), [291, 291, 291, 290.29, 290.29, 290.29, 290.29])
+  assert.ok(charges.slice(0, 3).every((charge) => charge.chargeType === 'DG_SET'))
+})
 
 test('labels carried-forward DG PDFs separately from current DG bills', () => {
   assert.equal(

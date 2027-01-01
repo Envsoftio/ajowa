@@ -13,6 +13,7 @@ import {
   dueGenerationSchema,
   getBillingCycleLabel,
   getBillingCycleMultiplier,
+  getConfiguredChargeItems,
   summarizeCamAdvanceCoverage,
   type CamAdvanceCoverageRange,
   type DueGenerationInput,
@@ -273,16 +274,7 @@ export default defineEventHandler(async (event) => {
     const periodFlatCharges = new Map<string, ChargeBreakdownItem[]>()
 
     for (const c of chargesResult.rows) {
-      const fallbackRate = c.rate_per_sq_ft ? Number(c.rate_per_sq_ft) : Number(c.amount)
-      const items = (Array.isArray(c.charge_breakdown) && c.charge_breakdown.length > 0
-        ? c.charge_breakdown
-        : [{ label: c.charge_name, amount: Number(c.amount) }]
-      ).map((item) => ({
-        ...item,
-        calculationMethod: c.calculation_method,
-        amount: c.calculation_method === 'AREA_RATE' ? fallbackRate : Number(item.amount),
-        ...(c.calculation_method === 'AREA_RATE' ? { ratePerSqFt: fallbackRate } : {}),
-      }))
+      const items = getConfiguredChargeItems(c)
 
       const isPeriodCharge = c.billing_period_id === body.billingPeriodId
       if (c.scope === 'SOCIETY_DEFAULT') {
