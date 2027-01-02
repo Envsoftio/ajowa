@@ -2694,7 +2694,7 @@ watch(
             <span class="field-label">
               {{ defaultRateLabel }}
               <AppHelpIcon
-                text="Multiply the rate by the flat area, round up to the next whole rupee if needed, then multiply by the number of months."
+                text="Multiply the rate by the flat area and the number of billable months. Round the total up to the next whole rupee if it includes paise."
               />
             </span>
             <InputNumber

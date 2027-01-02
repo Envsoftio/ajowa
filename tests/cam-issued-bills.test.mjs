@@ -35,13 +35,13 @@ test('CAM generation retries and draft recomputation preserve every issued invoi
     );
   `)
   for (const [i, status] of statuses.entries()) {
-    const paid = status === 'PAID' ? 21548 : status === 'PARTIALLY_PAID' ? 7183 : 0
-    const waived = status === 'WAIVED' ? 21548 : 0
+    const paid = status === 'PAID' ? 21549 : status === 'PARTIALLY_PAID' ? 7183 : 0
+    const waived = status === 'WAIVED' ? 21549 : 0
     await db.query(
       `insert into maintenance_dues (society_id, billing_period_id, flat_id, status, base_amount,
          paid_amount, waived_amount, total_amount, balance_amount, charge_breakdown)
-       values ($1, $2, $3, $4, 21548, $5, $6, $7, $8, '[{"amount":21548}]')`,
-      [society, period, flats[i], status, paid, waived, 21548 - waived, 21548 - paid - waived],
+       values ($1, $2, $3, $4, 21549, $5, $6, $7, $8, '[{"amount":21549}]')`,
+      [society, period, flats[i], status, paid, waived, 21549 - waived, 21549 - paid - waived],
     )
   }
 
@@ -68,13 +68,13 @@ test('CAM generation retries and draft recomputation preserve every issued invoi
   assert.deepEqual((await generate()).rows.map((row) => row.flat_id), [freshFlat])
   assert.equal((await generate()).rows.length, 0)
   const rows = (await db.query('select * from maintenance_dues')).rows
-  assert.equal(Number(rows.find((row) => row.flat_id === freshFlat).base_amount), 21549)
+  assert.equal(Number(rows.find((row) => row.flat_id === freshFlat).base_amount), 21548)
 
   const update = await billingStatement('recompute-cam', 'update maintenance_dues md')
   const payload = rows.map(({ id }) => ({ due_id: id, ...amounts }))
   const result = await db.query(update, [JSON.stringify(payload), society, period])
   assert.equal(result.affectedRows, 1)
   const drafts = (await db.query("select base_amount from maintenance_dues where status = 'DRAFT'")).rows
-  assert.deepEqual(drafts, [{ base_amount: '21549' }])
+  assert.deepEqual(drafts, [{ base_amount: '21548' }])
   assert.deepEqual((await issued()).filter((row) => row.flat_id !== freshFlat), before)
 })
